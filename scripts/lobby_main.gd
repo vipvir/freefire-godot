@@ -2,7 +2,7 @@ class_name LobbyMain
 extends Node3D
 
 const CHAR_PATHS := {
-	"jorina": "res://assets/models/characters/michelle.glb",
+	"jorina": "res://assets/models/characters/jorina.glb",
 	"rpm": "res://assets/models/characters/rpm.glb",
 }
 
@@ -16,12 +16,14 @@ var _skeleton: Skeleton3D = null
 var _bones: Dictionary = {}
 var _gun_socket: Node3D = null
 var _gun_node: Node3D = null
-var _jorina_scarf: Node3D = null
-var _scarf_mat: StandardMaterial3D = null
-var _trim_mat: StandardMaterial3D = null
+var _saree_mat: BaseMaterial3D = null
+var _blouse_mat: BaseMaterial3D = null
+var _bangle_mat: BaseMaterial3D = null
+var _trim_mat: BaseMaterial3D = null
+var _current_vault_idx: int = 0
 
 var _current_char: String = "jorina"
-var _current_weapon: String = "ak47"
+var _current_weapon: String = "jharu"
 var _target_yaw: float = 0.20
 var _current_yaw: float = 0.20
 var _is_closeup: bool = false
@@ -118,12 +120,13 @@ func _load_character(char_id: String) -> void:
 
 	_model_root = inst as Node3D
 	_hero_pivot.add_child(_model_root)
-	HumanoidPoser.normalize_character_height(_model_root, 1.76)
+	HumanoidPoser.normalize_character_height(_model_root, 1.72)
 	_skeleton = HumanoidPoser.find_skeleton(_model_root)
 	_bones = HumanoidPoser.cache_bones(_skeleton)
 
 	if char_id == "jorina":
-		_build_jorina_accessory()
+		_bind_jorina_materials(_model_root)
+		_apply_vault_style(_current_vault_idx)
 
 	_gun_socket = Node3D.new()
 	_gun_socket.name = "LobbyGunSocket"
@@ -145,61 +148,51 @@ func _equip_weapon(weapon_id: String) -> void:
 	_gun_socket.add_child(_gun_node)
 
 
-func _build_jorina_accessory() -> void:
-	var st: Dictionary = LobbyUI.VAULT_STYLES[0]
-	_scarf_mat = StandardMaterial3D.new()
-	_scarf_mat.albedo_color = st["scarf"] as Color
-	_scarf_mat.roughness = 0.58
-
-	_trim_mat = StandardMaterial3D.new()
-	_trim_mat.albedo_color = st["trim"] as Color
-	_trim_mat.metallic = 0.55
-	_trim_mat.roughness = 0.28
-
-	_jorina_scarf = Node3D.new()
-	_jorina_scarf.name = "JorinaDupatta"
-	_hero_pivot.add_child(_jorina_scarf)
-
-	var collar := MeshInstance3D.new()
-	var tor := TorusMesh.new()
-	tor.inner_radius = 0.068
-	tor.outer_radius = 0.106
-	tor.rings = 32
-	collar.mesh = tor
-	collar.position = Vector3(0.0, 1.43, 0.015)
-	collar.rotation.x = 0.22
-	collar.scale = Vector3(1.08, 0.55, 0.92)
-	collar.material_override = _scarf_mat
-	_jorina_scarf.add_child(collar)
-
-	var trim_ring := MeshInstance3D.new()
-	var t_tor := TorusMesh.new()
-	t_tor.inner_radius = 0.095
-	t_tor.outer_radius = 0.110
-	t_tor.rings = 32
-	trim_ring.mesh = t_tor
-	trim_ring.position = Vector3(0.0, 1.418, 0.018)
-	trim_ring.rotation.x = 0.22
-	trim_ring.scale = Vector3(1.08, 0.55, 0.92)
-	trim_ring.material_override = _trim_mat
-	_jorina_scarf.add_child(trim_ring)
+func _bind_jorina_materials(node: Node) -> void:
+	if node is MeshInstance3D:
+		var mi := node as MeshInstance3D
+		if mi.mesh != null:
+			for s_i in range(mi.mesh.get_surface_count()):
+				var mat: Material = mi.get_active_material(s_i)
+				if mat == null:
+					mat = mi.mesh.surface_get_material(s_i)
+				if mat is BaseMaterial3D:
+					var dup := mat.duplicate() as BaseMaterial3D
+					mi.set_surface_override_material(s_i, dup)
+					var m_name: String = mat.resource_name
+					if m_name == "SareeBodyMat":
+						_saree_mat = dup
+					elif m_name == "BlouseMat":
+						_blouse_mat = dup
+					elif m_name == "BangleMat":
+						_bangle_mat = dup
+					elif m_name == "SareeGoldTrimMat":
+						_trim_mat = dup
+	for child in node.get_children():
+		_bind_jorina_materials(child)
 
 
 func _apply_vault_style(idx: int) -> void:
 	if idx < 0 or idx >= LobbyUI.VAULT_STYLES.size():
 		return
+	_current_vault_idx = idx
 	var st: Dictionary = LobbyUI.VAULT_STYLES[idx]
-	if _scarf_mat != null:
-		_scarf_mat.albedo_color = st["scarf"] as Color
+	var primary: Color = st["scarf"] as Color
+	var trim: Color = st["trim"] as Color
+	if _saree_mat != null:
+		_saree_mat.albedo_color = primary
+	if _blouse_mat != null:
+		_blouse_mat.albedo_color = primary.darkened(0.14)
+	if _bangle_mat != null:
+		_bangle_mat.albedo_color = primary.lightened(0.08)
 	if _trim_mat != null:
-		_trim_mat.albedo_color = st["trim"] as Color
+		_trim_mat.albedo_color = trim
 
 
 func _clear_character() -> void:
-	if _jorina_scarf != null and is_instance_valid(_jorina_scarf):
-		_jorina_scarf.queue_free()
-	_jorina_scarf = null
-	_scarf_mat = null
+	_saree_mat = null
+	_blouse_mat = null
+	_bangle_mat = null
 	_trim_mat = null
 	if _gun_node != null and is_instance_valid(_gun_node):
 		_gun_node.queue_free()

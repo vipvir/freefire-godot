@@ -15,6 +15,7 @@ const CHARACTERS := [
 ]
 
 const WEAPONS := [
+	{"id": "jharu", "name": "DESI JHARU", "cls": "MELEE SIGNATURE", "dmg": 99, "rate": 78, "rng": 22},
 	{"id": "ak47", "name": "AK47", "cls": "ASSAULT RIFLE", "dmg": 78, "rate": 64, "rng": 76},
 	{"id": "groza", "name": "GROZA", "cls": "ASSAULT RIFLE", "dmg": 82, "rate": 72, "rng": 80},
 	{"id": "ump", "name": "UMP", "cls": "SMG", "dmg": 54, "rate": 86, "rng": 52},
@@ -48,7 +49,7 @@ var _toast_timer: float = 0.0
 var _active_drawer: String = ""
 
 var _current_char: String = "jorina"
-var _current_weapon: String = "ak47"
+var _current_weapon: String = "jharu"
 var _current_vault: int = 0
 var _current_mode: String = "br_keraniganj"
 

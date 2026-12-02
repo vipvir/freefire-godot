@@ -2,6 +2,7 @@ class_name HumanoidPoser
 extends RefCounted
 
 const GUN_PATHS := {
+	"jharu": "res://assets/models/guns/jharu.glb",
 	"ak47": "res://assets/models/guns/ak47.glb",
 	"ump": "res://assets/models/guns/ump.glb",
 	"groza": "res://assets/models/guns/groza.glb",
@@ -12,6 +13,7 @@ const GUN_PATHS := {
 
 # Target length, stock overhang behind right hand, grip vertical offset, left-hand foregrip distance
 const GUN_SPECS := {
+	"jharu": {"len": 0.96, "back": 0.22, "grip_y": 0.0, "fore_dist": 0.0, "center_y": true},
 	"ak47": {"len": 0.72, "back": 0.22, "grip_y": 0.02, "fore_dist": 0.26},
 	"ump": {"len": 0.56, "back": 0.16, "grip_y": 0.01, "fore_dist": 0.22},
 	"groza": {"len": 0.62, "back": 0.22, "grip_y": 0.01, "fore_dist": 0.22},
@@ -127,8 +129,9 @@ static func build_normalized_gun(weapon_id: String) -> Node3D:
 		if bool(scaled_res.get("ok", false)):
 			var sb: AABB = scaled_res["box"] as AABB
 			var center_x: float = sb.position.x + sb.size.x * 0.5
-			# Place pistol grip (near bottom-rear of receiver) right at origin (0, 0, 0) inside right hand
-			var grip_anchor_y: float = sb.position.y + sb.size.y * 0.28
+			# Place handle/grip at origin (0, 0, 0) inside right palm
+			var y_ratio: float = 0.50 if bool(spec.get("center_y", false)) else 0.28
+			var grip_anchor_y: float = sb.position.y + sb.size.y * y_ratio
 			gun_root.position = Vector3(
 				-center_x,
 				-grip_anchor_y + grip_y,
@@ -153,19 +156,19 @@ static func cache_bones(skel: Skeleton3D) -> Dictionary:
 		return result
 
 	var candidates: Dictionary = {
-		"spine2": ["mixamorig:Spine2", "Spine2", "mixamorig:Spine1", "Spine1"],
-		"r_arm": ["mixamorig:RightArm", "RightArm"],
-		"r_fore": ["mixamorig:RightForeArm", "RightForeArm"],
-		"r_hand": ["mixamorig:RightHand", "RightHand"],
-		"l_arm": ["mixamorig:LeftArm", "LeftArm"],
-		"l_fore": ["mixamorig:LeftForeArm", "LeftForeArm"],
-		"l_hand": ["mixamorig:LeftHand", "LeftHand"],
-		"l_thigh": ["mixamorig:LeftUpLeg", "LeftUpLeg"],
-		"l_shin": ["mixamorig:LeftLeg", "LeftLeg"],
-		"l_foot": ["mixamorig:LeftFoot", "LeftFoot"],
-		"r_thigh": ["mixamorig:RightUpLeg", "RightUpLeg"],
-		"r_shin": ["mixamorig:RightLeg", "RightLeg"],
-		"r_foot": ["mixamorig:RightFoot", "RightFoot"],
+		"spine2": ["Spine2", "mixamorig:Spine2", "mixamorig_Spine2", "Spine1", "mixamorig:Spine1", "mixamorig_Spine1"],
+		"r_arm": ["RightArm", "mixamorig:RightArm", "mixamorig_RightArm"],
+		"r_fore": ["RightForeArm", "mixamorig:RightForeArm", "mixamorig_RightForeArm"],
+		"r_hand": ["RightHand", "mixamorig:RightHand", "mixamorig_RightHand"],
+		"l_arm": ["LeftArm", "mixamorig:LeftArm", "mixamorig_LeftArm"],
+		"l_fore": ["LeftForeArm", "mixamorig:LeftForeArm", "mixamorig_LeftForeArm"],
+		"l_hand": ["LeftHand", "mixamorig:LeftHand", "mixamorig_LeftHand"],
+		"l_thigh": ["LeftUpLeg", "mixamorig:LeftUpLeg", "mixamorig_LeftUpLeg"],
+		"l_shin": ["LeftLeg", "mixamorig:LeftLeg", "mixamorig_LeftLeg"],
+		"l_foot": ["LeftFoot", "mixamorig:LeftFoot", "mixamorig_LeftFoot"],
+		"r_thigh": ["RightUpLeg", "mixamorig:RightUpLeg", "mixamorig_RightUpLeg"],
+		"r_shin": ["RightLeg", "mixamorig:RightLeg", "mixamorig_RightLeg"],
+		"r_foot": ["RightFoot", "mixamorig:RightFoot", "mixamorig_RightFoot"],
 	}
 
 	for key in candidates.keys():
@@ -269,10 +272,21 @@ static func pose_lobby_hero(
 
 	var spec: Dictionary = GUN_SPECS.get(weapon_id, {"fore_dist": 0.25})
 	var fore_dist: float = float(spec["fore_dist"])
-	var is_pistol: bool = fore_dist < 0.05
+	var is_jharu: bool = weapon_id == "jharu"
+	var is_pistol: bool = fore_dist < 0.05 and not is_jharu
 
 	var gun_dir: Vector3
-	if is_pistol:
+	if is_jharu:
+		# Proud Desi Heroine Melee Stance: Jharu held upright-diagonal to her right side, left hand at hip
+		gun_dir = (Vector3.UP * (0.86 + sway * 0.5) + char_right * 0.42 + fwd * 0.20).normalized()
+		if r_arm >= 0 and r_fore >= 0 and r_hand >= 0:
+			aim_bone_world(skel, r_arm, r_fore, (Vector3.DOWN * 0.78 + char_right * 0.30 + fwd * 0.22).normalized())
+			aim_bone_world(skel, r_fore, r_hand, (fwd * 0.55 + Vector3.UP * (0.68 + sway) + char_right * 0.12).normalized())
+		# Confident left hand resting near saree hip/waistline
+		if l_arm >= 0 and l_fore >= 0 and l_hand >= 0:
+			aim_bone_world(skel, l_arm, l_fore, (Vector3.DOWN * 0.72 + char_left * 0.44 - fwd * 0.08).normalized())
+			aim_bone_world(skel, l_fore, l_hand, (Vector3.DOWN * 0.48 - char_left * 0.76 + fwd * 0.28).normalized())
+	elif is_pistol:
 		# One-handed confident pistol carry slightly raised out in front-right
 		gun_dir = (fwd * 0.80 + char_left * 0.14 + Vector3.UP * (0.34 + sway)).normalized()
 		if r_arm >= 0 and r_fore >= 0 and r_hand >= 0:
@@ -303,7 +317,7 @@ static func pose_lobby_hero(
 		gun_socket.look_at(gun_socket.global_position - gun_dir, up_v)
 
 	# Solve Left Arm directly toward the gun's REAL foregrip world position so hand grips barrel/handguard!
-	if not is_pistol and l_arm >= 0 and l_fore >= 0 and l_hand >= 0:
+	if not is_pistol and not is_jharu and l_arm >= 0 and l_fore >= 0 and l_hand >= 0:
 		skel.force_update_all_bone_transforms()
 		var foregrip_world: Vector3 = grip_world + gun_dir * fore_dist + Vector3(0.0, 0.01, 0.0)
 		var l_shoulder_w: Vector3 = skel.to_global(skel.get_bone_global_pose(l_arm).origin)
