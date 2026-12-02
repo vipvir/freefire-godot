@@ -162,8 +162,14 @@ func _bind_jorina_materials(node: Node) -> void:
 					var m_name: String = mat.resource_name
 					if m_name == "SareeBodyMat":
 						_saree_mat = dup
+						_saree_mat.rim_enabled = true
+						_saree_mat.rim = 0.28
+						_saree_mat.rim_tint = 0.45
 					elif m_name == "BlouseMat":
 						_blouse_mat = dup
+						_blouse_mat.rim_enabled = true
+						_blouse_mat.rim = 0.24
+						_blouse_mat.rim_tint = 0.45
 					elif m_name == "BangleMat":
 						_bangle_mat = dup
 					elif m_name == "SareeGoldTrimMat":
