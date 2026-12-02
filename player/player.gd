@@ -331,6 +331,7 @@ func queue_mobile_jump() -> void:
 func damage(impact_point: Vector3, force: Vector3) -> void:
 	if br_manager != null and br_manager.has_method("damage_player"):
 		br_manager.call("damage_player", 14.0, global_position + impact_point)
+		return
 	# Always throws character up
 	force.y = abs(force.y)
 	velocity = force.limit_length(max_throwback_force)

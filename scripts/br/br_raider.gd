@@ -53,7 +53,7 @@ func _ready() -> void:
 	col.shape = cap
 	col.position.y = 0.925
 	add_child(col)
-	_fire_timer = randf_range(0.6, fire_interval)
+	_fire_timer = randf_range(2.2, 3.6)
 	_pick_wander_dir()
 
 

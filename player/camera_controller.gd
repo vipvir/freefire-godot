@@ -26,7 +26,7 @@ var _anchor: CharacterBody3D
 var _euler_rotation: Vector3
 var _touch_yaw := 0.0
 var _touch_pitch := 0.0
-var _target_fov := 50.0
+var _target_fov := 62.0
 
 
 func _unhandled_input(event: InputEvent) -> void:

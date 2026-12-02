@@ -1,7 +1,7 @@
 class_name BattleRoyaleManager
 extends Node
 
-const ZONE_CENTER := Vector3(0.0, 0.0, -8.0)
+const ZONE_CENTER := Vector3(-6.0, 0.0, 8.0)
 const ZONE_STAGES := [
 	{"wait": 24.0, "shrink": 15.0, "radius": 52.0, "dps": 2.5},
 	{"wait": 20.0, "shrink": 14.0, "radius": 34.0, "dps": 5.0},
@@ -69,12 +69,10 @@ func _ready() -> void:
 		_player.br_manager = self
 		if _player.hero_rig != null:
 			_player.hero_rig.set_weapon(get_current_weapon_id())
-		var legacy_ui := _player.get_node_or_null("PlayerUI/WeaponsUI")
-		if legacy_ui is Control:
-			(legacy_ui as Control).visible = false
-		var legacy_reticle := _player.get_node_or_null("PlayerUI/AimReticle")
-		if legacy_reticle is Control:
-			(legacy_reticle as Control).visible = false
+		for legacy_path in ["PlayerUI/WeaponsUI", "PlayerUI/AimReticle", "PlayerUI/CoinsContainer"]:
+			var legacy_ui := _player.get_node_or_null(legacy_path)
+			if legacy_ui is Control:
+				(legacy_ui as Control).visible = false
 
 	_create_zone_wall()
 	call_deferred("_populate_island")
@@ -115,7 +113,7 @@ func set_aim_state(aiming: bool) -> void:
 		return
 	var w_id: String = get_current_weapon_id()
 	var cfg: Dictionary = WEAPONS[w_id]
-	var fov: float = float(cfg["ads_fov"]) if aiming else 50.0
+	var fov: float = float(cfg["ads_fov"]) if aiming else 62.0
 	cam_ctrl.set_target_fov(fov)
 
 
@@ -361,15 +359,25 @@ func _update_zone(delta: float) -> void:
 
 
 func _populate_island() -> void:
-	# Spawn 7 Free Fire Raiders grounded via terrain raycasts
+	_clear_spawn_clutter()
+
+	# Place player cleanly in the open central clearing facing open terrain
+	if _player != null:
+		var spawn_x: float = -4.0
+		var spawn_z: float = 2.0
+		var spawn_y: float = _raycast_ground(spawn_x, spawn_z)
+		_player.global_position = Vector3(spawn_x, maxf(1.2, spawn_y + 0.25), spawn_z)
+		_player.velocity = Vector3.ZERO
+
+	# Spawn 7 Free Fire Raiders grounded via terrain raycasts around the arena (away from spawn)
 	var raider_spots := [
-		Vector2(-24.0, 12.0),
-		Vector2(20.0, 10.0),
-		Vector2(18.0, -24.0),
-		Vector2(-20.0, -26.0),
-		Vector2(0.0, -34.0),
-		Vector2(-30.0, -6.0),
-		Vector2(28.0, -6.0),
+		Vector2(-24.0, 14.0),
+		Vector2(14.0, 16.0),
+		Vector2(12.0, -8.0),
+		Vector2(-22.0, -6.0),
+		Vector2(-6.0, 30.0),
+		Vector2(-32.0, 4.0),
+		Vector2(16.0, 28.0),
 	]
 	for i in raider_spots.size():
 		var pt: Vector2 = raider_spots[i]
@@ -396,15 +404,15 @@ func _populate_island() -> void:
 	for p in props:
 		_spawn_env_prop(str(p["path"]), p["pos"] as Vector2, float(p["size"]), float(p["rot"]))
 
-	# Spawn Ground Loot Pickups (guns, medkits, armor)
+	# Spawn Ground Loot Pickups (guns, medkits, armor) near clearing
 	var loot_table := [
-		{"kind": "gun", "id": "groza", "amt": 30, "pos": Vector2(-6.0, 4.0)},
-		{"kind": "gun", "id": "kar98k", "amt": 10, "pos": Vector2(8.0, -4.0)},
-		{"kind": "gun", "id": "m1887", "amt": 8, "pos": Vector2(-14.0, -8.0)},
-		{"kind": "medkit", "id": "medkit", "amt": 1, "pos": Vector2(4.0, 8.0)},
-		{"kind": "armor", "id": "armor", "amt": 45, "pos": Vector2(-8.0, -18.0)},
-		{"kind": "medkit", "id": "medkit", "amt": 1, "pos": Vector2(16.0, 2.0)},
-		{"kind": "armor", "id": "armor", "amt": 45, "pos": Vector2(-22.0, 4.0)},
+		{"kind": "gun", "id": "groza", "amt": 30, "pos": Vector2(-8.0, 7.0)},
+		{"kind": "gun", "id": "kar98k", "amt": 10, "pos": Vector2(4.0, 8.0)},
+		{"kind": "gun", "id": "m1887", "amt": 8, "pos": Vector2(-12.0, -2.0)},
+		{"kind": "medkit", "id": "medkit", "amt": 1, "pos": Vector2(2.0, 14.0)},
+		{"kind": "armor", "id": "armor", "amt": 45, "pos": Vector2(-10.0, 16.0)},
+		{"kind": "medkit", "id": "medkit", "amt": 1, "pos": Vector2(12.0, 6.0)},
+		{"kind": "armor", "id": "armor", "amt": 45, "pos": Vector2(-18.0, 8.0)},
 	]
 	for l in loot_table:
 		var pos2: Vector2 = l["pos"] as Vector2
@@ -415,6 +423,39 @@ func _populate_island() -> void:
 		get_parent().add_child(pickup)
 		pickup.global_position = Vector3(pos2.x, gy + 0.05, pos2.y)
 		pickup.collected.connect(_on_loot_collected)
+
+
+func _clear_spawn_clutter() -> void:
+	var root_scene := get_parent()
+	var terrain := root_scene.get_node_or_null("NavigationRegion3D/terrain")
+	if terrain != null:
+		for child in terrain.get_children():
+			if "large_trunk" in child.name:
+				child.queue_free()
+
+	var foes := root_scene.get_node_or_null("Foes")
+	if foes != null:
+		foes.queue_free()
+
+	var clutter_groups := [
+		"NavigationRegion3D/Trees",
+		"Bushes",
+		"Boxes",
+	]
+	var center := Vector3(-4.0, 0.0, 2.0)
+	for path in clutter_groups:
+		var folder := root_scene.get_node_or_null(path)
+		if folder == null:
+			continue
+		var idx: int = 0
+		for item in folder.get_children():
+			idx += 1
+			if item is Node3D:
+				var pos := (item as Node3D).global_position
+				var flat_dist := Vector2(pos.x - center.x, pos.z - center.z).length()
+				# Clear all obstacles within 16m of player spawn and thin out trees for open sightlines
+				if flat_dist < 16.0 or (idx % 3 != 0 and path.ends_with("Trees")):
+					item.queue_free()
 
 
 func _on_loot_collected(_pickup: BrLootPickup, kind: String, item_id: String, amount: int) -> void:
