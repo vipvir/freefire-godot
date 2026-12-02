@@ -3,7 +3,6 @@ extends Node3D
 
 const CHAR_PATHS := {
 	"jorina": "res://assets/models/characters/michelle.glb",
-	"wonder_woman": "res://assets/models/characters/wonder_woman.glb",
 	"rpm": "res://assets/models/characters/rpm.glb",
 }
 
@@ -23,8 +22,8 @@ var _trim_mat: StandardMaterial3D = null
 
 var _current_char: String = "jorina"
 var _current_weapon: String = "ak47"
-var _target_yaw: float = 0.22
-var _current_yaw: float = 0.22
+var _target_yaw: float = 0.20
+var _current_yaw: float = 0.20
 var _is_closeup: bool = false
 var _time: float = 0.0
 
@@ -39,7 +38,7 @@ func _ready() -> void:
 	add_child(_camera)
 
 	_hero_pivot = Node3D.new()
-	_hero_pivot.position = Vector3(0.0, 0.18, 0.0)
+	_hero_pivot.position = Vector3(0.0, 0.11, 0.0)
 	_hero_pivot.rotation.y = _current_yaw
 	add_child(_hero_pivot)
 
@@ -59,7 +58,7 @@ func _process(delta: float) -> void:
 		_hero_pivot.rotation.y = _current_yaw
 
 	if _skeleton != null and is_instance_valid(_skeleton):
-		HumanoidPoser.pose_lobby_hero(_skeleton, _bones, _hero_pivot, _gun_socket, _time)
+		HumanoidPoser.pose_lobby_hero(_skeleton, _bones, _hero_pivot, _gun_socket, _current_weapon, _time)
 
 	_update_camera(delta)
 
@@ -67,9 +66,9 @@ func _process(delta: float) -> void:
 func _update_camera(delta: float) -> void:
 	if _camera == null:
 		return
-	var desired_pos: Vector3 = Vector3(0.0, 1.38, 2.25) if _is_closeup else Vector3(0.0, 1.30, 3.55)
-	var look_at_pt: Vector3 = Vector3(0.0, 1.32, 0.0) if _is_closeup else Vector3(0.0, 1.08, 0.0)
-	var desired_fov: float = 38.0 if _is_closeup else 44.0
+	var desired_pos: Vector3 = Vector3(0.0, 1.32, 2.05) if _is_closeup else Vector3(0.0, 1.15, 3.25)
+	var look_at_pt: Vector3 = Vector3(0.0, 1.28, 0.0) if _is_closeup else Vector3(0.0, 0.96, 0.0)
+	var desired_fov: float = 36.0 if _is_closeup else 42.0
 	_camera.global_position = _camera.global_position.lerp(desired_pos, minf(1.0, delta * 8.0))
 	_camera.look_at(look_at_pt, Vector3.UP)
 	_camera.fov = lerpf(_camera.fov, desired_fov, minf(1.0, delta * 8.0))
@@ -78,7 +77,7 @@ func _update_camera(delta: float) -> void:
 func _connect_ui() -> void:
 	_ui.character_selected.connect(func(char_id: String) -> void:
 		_load_character(char_id)
-		_ui.show_toast("Selected Hero: %s" % char_id.to_upper())
+		_ui.show_toast("Selected Hero: %s" % ("JORINA" if char_id == "jorina" else "OPERATIVE"))
 	)
 	_ui.weapon_selected.connect(func(weapon_id: String) -> void:
 		_equip_weapon(weapon_id)
@@ -98,7 +97,7 @@ func _connect_ui() -> void:
 		_target_yaw += dx * 0.009
 	)
 	_ui.start_pressed.connect(func() -> void:
-		_ui.show_toast("Lobby Ready! Say OK to build Keraniganj Match next.")
+		_ui.show_toast("Lobby Approved? Say OK to add the 2.5D Keraniganj Match!")
 	)
 
 
@@ -119,7 +118,7 @@ func _load_character(char_id: String) -> void:
 
 	_model_root = inst as Node3D
 	_hero_pivot.add_child(_model_root)
-	HumanoidPoser.normalize_character_height(_model_root, 1.78)
+	HumanoidPoser.normalize_character_height(_model_root, 1.76)
 	_skeleton = HumanoidPoser.find_skeleton(_model_root)
 	_bones = HumanoidPoser.cache_bones(_skeleton)
 
@@ -132,7 +131,7 @@ func _load_character(char_id: String) -> void:
 	_equip_weapon(_current_weapon)
 
 	if _skeleton != null:
-		HumanoidPoser.pose_lobby_hero(_skeleton, _bones, _hero_pivot, _gun_socket, _time)
+		HumanoidPoser.pose_lobby_hero(_skeleton, _bones, _hero_pivot, _gun_socket, _current_weapon, _time)
 
 
 func _equip_weapon(weapon_id: String) -> void:
@@ -147,47 +146,43 @@ func _equip_weapon(weapon_id: String) -> void:
 
 
 func _build_jorina_accessory() -> void:
+	var st: Dictionary = LobbyUI.VAULT_STYLES[0]
+	_scarf_mat = StandardMaterial3D.new()
+	_scarf_mat.albedo_color = st["scarf"] as Color
+	_scarf_mat.roughness = 0.58
+
+	_trim_mat = StandardMaterial3D.new()
+	_trim_mat.albedo_color = st["trim"] as Color
+	_trim_mat.metallic = 0.55
+	_trim_mat.roughness = 0.28
+
 	_jorina_scarf = Node3D.new()
 	_jorina_scarf.name = "JorinaDupatta"
 	_hero_pivot.add_child(_jorina_scarf)
 
-	var st: Dictionary = LobbyUI.VAULT_STYLES[0]
-	_scarf_mat = StandardMaterial3D.new()
-	_scarf_mat.albedo_color = st["scarf"] as Color
-	_scarf_mat.roughness = 0.60
-
-	_trim_mat = StandardMaterial3D.new()
-	_trim_mat.albedo_color = st["trim"] as Color
-	_trim_mat.metallic = 0.45
-	_trim_mat.roughness = 0.30
-
 	var collar := MeshInstance3D.new()
 	var tor := TorusMesh.new()
-	tor.inner_radius = 0.11
-	tor.outer_radius = 0.19
+	tor.inner_radius = 0.085
+	tor.outer_radius = 0.145
+	tor.rings = 32
 	collar.mesh = tor
-	collar.position = Vector3(0.0, 1.38, 0.01)
-	collar.rotation.x = 0.18
-	collar.scale = Vector3(1.15, 0.65, 1.0)
+	collar.position = Vector3(0.0, 1.44, 0.015)
+	collar.rotation.x = 0.16
+	collar.scale = Vector3(1.12, 0.58, 0.96)
 	collar.material_override = _scarf_mat
 	_jorina_scarf.add_child(collar)
 
-	var drape := MeshInstance3D.new()
-	var box := BoxMesh.new()
-	box.size = Vector3(0.14, 0.44, 0.05)
-	drape.mesh = box
-	drape.position = Vector3(-0.14, 1.18, -0.14)
-	drape.rotation = Vector3(-0.2, 0.0, 0.12)
-	drape.material_override = _scarf_mat
-	_jorina_scarf.add_child(drape)
-
-	var band := MeshInstance3D.new()
-	var band_box := BoxMesh.new()
-	band_box.size = Vector3(0.15, 0.06, 0.06)
-	band.mesh = band_box
-	band.position = Vector3(-0.15, 0.98, -0.18)
-	band.material_override = _trim_mat
-	_jorina_scarf.add_child(band)
+	var trim_ring := MeshInstance3D.new()
+	var t_tor := TorusMesh.new()
+	t_tor.inner_radius = 0.132
+	t_tor.outer_radius = 0.150
+	t_tor.rings = 32
+	trim_ring.mesh = t_tor
+	trim_ring.position = Vector3(0.0, 1.425, 0.018)
+	trim_ring.rotation.x = 0.16
+	trim_ring.scale = Vector3(1.12, 0.58, 0.96)
+	trim_ring.material_override = _trim_mat
+	_jorina_scarf.add_child(trim_ring)
 
 
 func _apply_vault_style(idx: int) -> void:

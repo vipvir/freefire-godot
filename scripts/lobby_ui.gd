@@ -11,7 +11,6 @@ signal stage_dragged(dx: float)
 
 const CHARACTERS := [
 	{"id": "jorina", "name": "JORINA", "tag": "Keraniganj Heroine", "skill": "URBAN DASH: +15% Sprint Speed & Fast Reload"},
-	{"id": "wonder_woman", "name": "WONDER WOMAN", "tag": "Amazon Warrior", "skill": "BRACER SHIELD: +25 Armor Absorption"},
 	{"id": "rpm", "name": "OPERATIVE", "tag": "Tactical Recon", "skill": "EAGLE EYE: +20% Scope Accuracy"},
 ]
 
@@ -114,7 +113,10 @@ func _open_drawer(kind: String) -> void:
 		return
 
 	_active_drawer = kind
-	_drawer_panel.visible = true
+	_drawer_panel.visible = not kind.is_empty()
+	if not _drawer_panel.visible:
+		return
+
 	for c in _drawer_body.get_children():
 		c.queue_free()
 
@@ -126,9 +128,10 @@ func _open_drawer(kind: String) -> void:
 				var is_sel: bool = c_id == _current_char
 				var card := _make_item_btn(
 					("%s  [EQUIPPED]" if is_sel else "%s") % str(ch["name"]),
-					"%s · %s" % [str(ch["tag"]), str(ch["skill"])],
-					Color(0.95, 0.65, 0.10, 0.28) if is_sel else Color(0.10, 0.16, 0.26, 0.85),
-					Color(1.0, 0.78, 0.18) if is_sel else Color(0.32, 0.44, 0.62)
+					"%s\n%s" % [str(ch["tag"]), str(ch["skill"])],
+					Color(0.95, 0.65, 0.10, 0.25) if is_sel else Color(0.10, 0.16, 0.26, 0.88),
+					Color(1.0, 0.78, 0.18) if is_sel else Color(0.32, 0.44, 0.62),
+					102
 				)
 				card.pressed.connect(func() -> void:
 					_current_char = c_id
@@ -143,15 +146,7 @@ func _open_drawer(kind: String) -> void:
 			for wp in WEAPONS:
 				var w_id: String = str(wp["id"])
 				var is_sel: bool = w_id == _current_weapon
-				var stats_str: String = "%s  |  DMG %d · RATE %d · RNG %d" % [
-					str(wp["cls"]), int(wp["dmg"]), int(wp["rate"]), int(wp["rng"])
-				]
-				var card := _make_item_btn(
-					("%s  [EQUIPPED]" if is_sel else "%s") % str(wp["name"]),
-					stats_str,
-					Color(0.14, 0.52, 0.78, 0.30) if is_sel else Color(0.10, 0.16, 0.26, 0.85),
-					Color(0.32, 0.84, 1.0) if is_sel else Color(0.32, 0.44, 0.62)
-				)
+				var card := _make_weapon_card(wp, is_sel)
 				card.pressed.connect(func() -> void:
 					_current_weapon = w_id
 					weapon_selected.emit(w_id)
@@ -160,15 +155,16 @@ func _open_drawer(kind: String) -> void:
 				)
 				_drawer_body.add_child(card)
 		"vault":
-			_drawer_title.text = "VAULT · JORINA OUTFIT TRIM"
+			_drawer_title.text = "VAULT · JORINA STYLE"
 			for idx in VAULT_STYLES.size():
 				var st: Dictionary = VAULT_STYLES[idx]
 				var is_sel: bool = idx == _current_vault
 				var card := _make_item_btn(
 					("%s  [EQUIPPED]" if is_sel else "%s") % str(st["name"]),
-					"Dupatta & Tactical Trim Style",
-					Color(0.85, 0.22, 0.38, 0.28) if is_sel else Color(0.10, 0.16, 0.26, 0.85),
-					Color(1.0, 0.72, 0.24) if is_sel else Color(0.32, 0.44, 0.62)
+					"Tactical Dupatta & Trim Style",
+					Color(0.85, 0.22, 0.38, 0.28) if is_sel else Color(0.10, 0.16, 0.26, 0.88),
+					Color(1.0, 0.72, 0.24) if is_sel else Color(0.32, 0.44, 0.62),
+					78
 				)
 				card.pressed.connect(func() -> void:
 					_current_vault = idx
@@ -189,8 +185,9 @@ func _open_drawer(kind: String) -> void:
 				var card := _make_item_btn(
 					("%s  [ACTIVE]" if is_sel else "%s") % str(md["title"]),
 					str(md["sub"]),
-					Color(0.95, 0.65, 0.10, 0.28) if is_sel else Color(0.10, 0.16, 0.26, 0.85),
-					Color(1.0, 0.78, 0.18) if is_sel else Color(0.32, 0.44, 0.62)
+					Color(0.95, 0.65, 0.10, 0.25) if is_sel else Color(0.10, 0.16, 0.26, 0.88),
+					Color(1.0, 0.78, 0.18) if is_sel else Color(0.32, 0.44, 0.62),
+					80
 				)
 				card.pressed.connect(func() -> void:
 					_current_mode = m_id
@@ -208,15 +205,15 @@ func _build_ui() -> void:
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(root)
 
-	# 1. Top-Left Profile Banner (Slanted Free Fire Badge)
-	var prof := _SlantedPanel.new(Color(0.06, 0.10, 0.17, 0.86), Color(1.0, 0.72, 0.16, 0.85), 14.0)
+	# 1. Top-Left Free Fire Player Profile Banner
+	var prof := _SlantedPanel.new(Color(0.05, 0.08, 0.14, 0.88), Color(1.0, 0.72, 0.16, 0.90), 14.0)
 	prof.position = Vector2(24, 18)
-	prof.size = Vector2(400, 82)
+	prof.size = Vector2(406, 84)
 	root.add_child(prof)
 	_interactive_blocks.append(prof)
 
-	var avatar := _SlantedPanel.new(Color(0.88, 0.20, 0.30, 1.0), Color(1.0, 0.82, 0.28, 1.0), 8.0)
-	avatar.position = Vector2(12, 10)
+	var avatar := _SlantedPanel.new(Color(0.84, 0.16, 0.28, 1.0), Color(1.0, 0.84, 0.30, 1.0), 8.0)
+	avatar.position = Vector2(14, 11)
 	avatar.size = Vector2(62, 62)
 	prof.add_child(avatar)
 	var av_txt := _lbl("J", 32, Color.WHITE)
@@ -226,16 +223,16 @@ func _build_ui() -> void:
 	avatar.add_child(av_txt)
 
 	_profile_name_lbl = _lbl("JORINA", 24, Color.WHITE)
-	_profile_name_lbl.position = Vector2(88, 10)
+	_profile_name_lbl.position = Vector2(90, 10)
 	prof.add_child(_profile_name_lbl)
 
 	var rank_lbl := _lbl("LV. 12  ·  BR-RANKED HEROIC", 14, Color(1.0, 0.82, 0.30))
-	rank_lbl.position = Vector2(88, 40)
+	rank_lbl.position = Vector2(90, 41)
 	prof.add_child(rank_lbl)
 
 	var exp_bg := ColorRect.new()
 	exp_bg.color = Color(0.16, 0.22, 0.32)
-	exp_bg.position = Vector2(88, 64)
+	exp_bg.position = Vector2(90, 65)
 	exp_bg.size = Vector2(276, 6)
 	prof.add_child(exp_bg)
 	var exp_fill := ColorRect.new()
@@ -247,52 +244,64 @@ func _build_ui() -> void:
 	var tr_bar := HBoxContainer.new()
 	tr_bar.anchor_left = 1.0
 	tr_bar.anchor_right = 1.0
-	tr_bar.offset_left = -640
+	tr_bar.offset_left = -660
 	tr_bar.offset_right = -24
 	tr_bar.offset_top = 18
-	tr_bar.offset_bottom = 70
+	tr_bar.offset_bottom = 68
 	tr_bar.alignment = BoxContainer.ALIGNMENT_END
 	tr_bar.add_theme_constant_override("separation", 10)
 	root.add_child(tr_bar)
 	_interactive_blocks.append(tr_bar)
 
-	tr_bar.add_child(_make_currency_pill("GOLD  12,450", Color(1.0, 0.78, 0.20)))
-	tr_bar.add_child(_make_currency_pill("DIAMOND  350", Color(0.32, 0.86, 1.0)))
+	tr_bar.add_child(_make_currency_pill("12,450", Color(1.0, 0.78, 0.20), false))
+	tr_bar.add_child(_make_currency_pill("350", Color(0.32, 0.86, 1.0), true))
 
 	for icon_lbl in ["MAIL", "FRIENDS", "GEAR"]:
-		var b := _SlantedButton.new(icon_lbl, Color(0.08, 0.13, 0.22, 0.88), Color(0.45, 0.58, 0.78, 0.7), Color.WHITE, 14, 8.0)
+		var b := _SlantedButton.new(icon_lbl, Color(0.06, 0.10, 0.17, 0.90), Color(0.42, 0.56, 0.76, 0.75), Color.WHITE, 14, 8.0)
 		b.custom_minimum_size = Vector2(84, 46)
 		b.pressed.connect(func() -> void: show_toast("%s opened" % icon_lbl))
 		tr_bar.add_child(b)
 
-	# 3. Left Navigation Dock (Exact Free Fire Menu Strip)
+	# 3. Left Free Fire Navigation Rail with Icon Badges
 	var left_rail := VBoxContainer.new()
-	left_rail.position = Vector2(24, 124)
-	left_rail.size = Vector2(232, 430)
+	left_rail.position = Vector2(24, 126)
+	left_rail.size = Vector2(236, 430)
 	left_rail.add_theme_constant_override("separation", 10)
 	root.add_child(left_rail)
 	_interactive_blocks.append(left_rail)
 
 	var nav_items := [
-		{"id": "store", "label": "STORE", "accent": Color(1.0, 0.65, 0.14)},
-		{"id": "luck", "label": "LUCK ROYALE", "accent": Color(0.95, 0.32, 0.58)},
-		{"id": "vault", "label": "VAULT", "accent": Color(0.28, 0.82, 1.0)},
-		{"id": "weapon", "label": "WEAPON", "accent": Color(1.0, 0.78, 0.22)},
-		{"id": "character", "label": "CHARACTER", "accent": Color(0.32, 0.92, 0.54)},
-		{"id": "pet", "label": "PET", "accent": Color(0.70, 0.52, 1.0)},
+		{"id": "store", "label": "STORE", "code": "ST", "accent": Color(1.0, 0.65, 0.14)},
+		{"id": "luck", "label": "LUCK ROYALE", "code": "LR", "accent": Color(0.95, 0.32, 0.58)},
+		{"id": "vault", "label": "VAULT", "code": "VT", "accent": Color(0.28, 0.82, 1.0)},
+		{"id": "weapon", "label": "WEAPON", "code": "WP", "accent": Color(1.0, 0.78, 0.22)},
+		{"id": "character", "label": "CHARACTER", "code": "CH", "accent": Color(0.32, 0.92, 0.54)},
+		{"id": "pet", "label": "PET", "code": "PT", "accent": Color(0.70, 0.52, 1.0)},
 	]
 	for item in nav_items:
 		var nav_id: String = str(item["id"])
 		var nav_lbl: String = str(item["label"])
+		var nav_col: Color = item["accent"] as Color
 		var btn := _SlantedButton.new(
-			nav_lbl,
-			Color(0.06, 0.10, 0.18, 0.88),
-			item["accent"] as Color,
+			"      " + nav_lbl,
+			Color(0.05, 0.09, 0.16, 0.90),
+			nav_col,
 			Color(0.96, 0.98, 1.0),
-			18,
+			17,
 			10.0
 		)
-		btn.custom_minimum_size = Vector2(218, 54)
+		btn.custom_minimum_size = Vector2(226, 54)
+		var badge := _SlantedPanel.new(nav_col, Color.WHITE, 4.0)
+		badge.position = Vector2(14, 11)
+		badge.size = Vector2(32, 32)
+		badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var b_lbl := _lbl(str(item["code"]), 13, Color(0.06, 0.08, 0.12))
+		b_lbl.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		b_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		b_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		badge.add_child(b_lbl)
+		btn.add_child(badge)
+
 		btn.pressed.connect(func() -> void:
 			if nav_id in ["character", "weapon", "vault"]:
 				_open_drawer(nav_id)
@@ -301,14 +310,14 @@ func _build_ui() -> void:
 		)
 		left_rail.add_child(btn)
 
-	# 4. Slide-Out Drawer (Character / Weapon / Vault / Mode)
+	# 4. Slide-Out Drawer (Wide 480px so NO text ever clips)
 	_drawer_panel = Panel.new()
-	_drawer_panel.position = Vector2(272, 124)
-	_drawer_panel.size = Vector2(430, 560)
+	_drawer_panel.position = Vector2(276, 126)
+	_drawer_panel.size = Vector2(480, 560)
 	_drawer_panel.visible = false
 	var d_sb := StyleBoxFlat.new()
-	d_sb.bg_color = Color(0.05, 0.08, 0.15, 0.92)
-	d_sb.border_color = Color(1.0, 0.74, 0.18, 0.7)
+	d_sb.bg_color = Color(0.05, 0.08, 0.14, 0.94)
+	d_sb.border_color = Color(1.0, 0.74, 0.18, 0.85)
 	d_sb.set_border_width_all(2)
 	d_sb.set_corner_radius_all(10)
 	_drawer_panel.add_theme_stylebox_override("panel", d_sb)
@@ -346,14 +355,14 @@ func _build_ui() -> void:
 	_drawer_body.add_theme_constant_override("separation", 10)
 	scroll.add_child(_drawer_body)
 
-	# 5. Right Side Squad & Zoom Bar
-	var squad_panel := _SlantedPanel.new(Color(0.06, 0.10, 0.17, 0.84), Color(0.32, 0.78, 1.0, 0.65), 10.0)
+	# 5. Right Side Squad & Camera Zoom Bar
+	var squad_panel := _SlantedPanel.new(Color(0.05, 0.08, 0.14, 0.88), Color(0.32, 0.78, 1.0, 0.75), 10.0)
 	squad_panel.anchor_left = 1.0
 	squad_panel.anchor_right = 1.0
-	squad_panel.offset_left = -224
+	squad_panel.offset_left = -226
 	squad_panel.offset_right = -24
-	squad_panel.offset_top = 124
-	squad_panel.offset_bottom = 354
+	squad_panel.offset_top = 126
+	squad_panel.offset_bottom = 356
 	root.add_child(squad_panel)
 	_interactive_blocks.append(squad_panel)
 
@@ -375,12 +384,12 @@ func _build_ui() -> void:
 	zoom_btn.pressed.connect(func() -> void: zoom_toggled.emit())
 	sq_v.add_child(zoom_btn)
 
-	# 6. Bottom-Left Mini Event Card
-	var event_card := _SlantedPanel.new(Color(0.06, 0.10, 0.17, 0.86), Color(1.0, 0.72, 0.16, 0.75), 12.0)
+	# 6. Bottom-Left Featured Event Card
+	var event_card := _SlantedPanel.new(Color(0.05, 0.08, 0.14, 0.88), Color(1.0, 0.72, 0.16, 0.80), 12.0)
 	event_card.anchor_top = 1.0
 	event_card.anchor_bottom = 1.0
 	event_card.offset_left = 24
-	event_card.offset_right = 370
+	event_card.offset_right = 380
 	event_card.offset_top = -108
 	event_card.offset_bottom = -22
 	root.add_child(event_card)
@@ -393,20 +402,20 @@ func _build_ui() -> void:
 	ev_t2.position = Vector2(24, 44)
 	event_card.add_child(ev_t2)
 
-	# 7. Swipe Hint Bottom Center
-	var hint := _lbl("◀  SWIPE CENTER TO ROTATE 360°  ▶", 16, Color(0.85, 0.92, 1.0, 0.72))
+	# 7. Swipe Hint
+	var hint := _lbl("◀  SWIPE CENTER TO ROTATE 360°  ▶", 16, Color(0.90, 0.94, 1.0, 0.78))
 	hint.anchor_left = 0.5
 	hint.anchor_right = 0.5
 	hint.anchor_top = 1.0
 	hint.anchor_bottom = 1.0
 	hint.offset_left = -200
 	hint.offset_right = 200
-	hint.offset_top = -48
-	hint.offset_bottom = -20
+	hint.offset_top = -46
+	hint.offset_bottom = -18
 	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	root.add_child(hint)
 
-	# 8. Bottom-Right Launch Cluster: Mode Card + Iconic Yellow Slanted START Button
+	# 8. Bottom-Right Launch Cluster: Mode Card + Iconic Golden START Button
 	var br_box := VBoxContainer.new()
 	br_box.anchor_left = 1.0
 	br_box.anchor_right = 1.0
@@ -420,7 +429,7 @@ func _build_ui() -> void:
 	root.add_child(br_box)
 	_interactive_blocks.append(br_box)
 
-	var mode_btn := _SlantedButton.new("", Color(0.06, 0.11, 0.19, 0.92), Color(0.32, 0.80, 1.0, 0.9), Color.WHITE, 16, 14.0)
+	var mode_btn := _SlantedButton.new("", Color(0.05, 0.10, 0.18, 0.94), Color(0.32, 0.80, 1.0, 0.95), Color.WHITE, 16, 14.0)
 	mode_btn.custom_minimum_size = Vector2(360, 82)
 	mode_btn.pressed.connect(func() -> void: _open_drawer("mode"))
 	br_box.add_child(mode_btn)
@@ -436,8 +445,8 @@ func _build_ui() -> void:
 	var start_btn := _SlantedButton.new(
 		"START",
 		Color(1.0, 0.72, 0.04, 1.0),
-		Color(1.0, 0.90, 0.42, 1.0),
-		Color(0.08, 0.08, 0.10, 1.0),
+		Color(1.0, 0.92, 0.45, 1.0),
+		Color(0.07, 0.08, 0.10, 1.0),
 		34,
 		18.0
 	)
@@ -445,7 +454,6 @@ func _build_ui() -> void:
 	start_btn.pressed.connect(func() -> void: start_pressed.emit())
 	br_box.add_child(start_btn)
 
-	# Toast Notification
 	_toast_lbl = _lbl("", 22, Color(1.0, 0.86, 0.30))
 	_toast_lbl.anchor_left = 0.5
 	_toast_lbl.anchor_right = 0.5
@@ -458,20 +466,82 @@ func _build_ui() -> void:
 	root.add_child(_toast_lbl)
 
 
-func _make_currency_pill(text: String, col: Color) -> Control:
-	var p := _SlantedPanel.new(Color(0.06, 0.10, 0.17, 0.88), col, 10.0)
-	p.custom_minimum_size = Vector2(162, 46)
-	var l := _lbl(text, 16, col)
-	l.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+func _make_currency_pill(amount_text: String, col: Color, is_diamond: bool) -> Control:
+	var p := _SlantedPanel.new(Color(0.05, 0.08, 0.15, 0.90), col, 10.0)
+	p.custom_minimum_size = Vector2(156, 46)
+	var icon := _CurrencyIcon.new(col, is_diamond)
+	icon.position = Vector2(18, 11)
+	icon.size = Vector2(24, 24)
+	p.add_child(icon)
+	var l := _lbl(amount_text, 17, Color.WHITE)
+	l.position = Vector2(48, 0)
+	l.size = Vector2(96, 46)
 	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	p.add_child(l)
 	return p
 
 
-func _make_item_btn(title: String, sub: String, bg: Color, border: Color) -> Button:
+func _make_weapon_card(wp: Dictionary, is_sel: bool) -> Button:
+	var bg: Color = Color(0.14, 0.52, 0.78, 0.30) if is_sel else Color(0.10, 0.16, 0.26, 0.88)
+	var border: Color = Color(0.32, 0.84, 1.0) if is_sel else Color(0.32, 0.44, 0.62)
 	var b := Button.new()
-	b.custom_minimum_size = Vector2(0, 74)
+	b.custom_minimum_size = Vector2(0, 92)
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = bg
+	sb.border_color = border
+	sb.set_border_width_all(2)
+	sb.set_corner_radius_all(8)
+	b.add_theme_stylebox_override("normal", sb)
+	var sb_h := sb.duplicate() as StyleBoxFlat
+	sb_h.bg_color = bg.lightened(0.14)
+	b.add_theme_stylebox_override("hover", sb_h)
+
+	var v := VBoxContainer.new()
+	v.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	v.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	v.add_theme_constant_override("separation", 6)
+	var m := MarginContainer.new()
+	m.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	m.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	m.add_theme_constant_override("margin_left", 14)
+	m.add_theme_constant_override("margin_right", 14)
+	m.add_theme_constant_override("margin_top", 10)
+	b.add_child(m)
+	m.add_child(v)
+
+	var top_str: String = ("%s  [EQUIPPED]" if is_sel else "%s") % str(wp["name"])
+	v.add_child(_lbl(top_str, 18, Color.WHITE))
+	v.add_child(_lbl(str(wp["cls"]), 12, Color(0.66, 0.82, 0.96)))
+
+	var bars := HBoxContainer.new()
+	bars.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bars.add_theme_constant_override("separation", 12)
+	v.add_child(bars)
+	bars.add_child(_stat_bar("DMG", int(wp["dmg"]), Color(1.0, 0.45, 0.25)))
+	bars.add_child(_stat_bar("RATE", int(wp["rate"]), Color(0.30, 0.88, 0.50)))
+	bars.add_child(_stat_bar("RNG", int(wp["rng"]), Color(0.35, 0.78, 1.0)))
+	return b
+
+
+func _stat_bar(lbl_txt: String, val: int, col: Color) -> HBoxContainer:
+	var h := HBoxContainer.new()
+	h.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	h.add_theme_constant_override("separation", 4)
+	h.add_child(_lbl(lbl_txt, 11, Color(0.84, 0.90, 0.98)))
+	var pb := ProgressBar.new()
+	pb.max_value = 100
+	pb.value = val
+	pb.show_percentage = false
+	pb.custom_minimum_size = Vector2(70, 10)
+	pb.modulate = col
+	pb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	h.add_child(pb)
+	return h
+
+
+func _make_item_btn(title: String, sub: String, bg: Color, border: Color, min_h: int) -> Button:
+	var b := Button.new()
+	b.custom_minimum_size = Vector2(0, min_h)
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = bg
 	sb.border_color = border
@@ -489,12 +559,15 @@ func _make_item_btn(title: String, sub: String, bg: Color, border: Color) -> But
 	m.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	m.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	m.add_theme_constant_override("margin_left", 14)
+	m.add_theme_constant_override("margin_right", 14)
 	m.add_theme_constant_override("margin_top", 10)
 	b.add_child(m)
 	m.add_child(v)
 
 	v.add_child(_lbl(title, 18, Color.WHITE))
-	v.add_child(_lbl(sub, 13, Color(0.82, 0.88, 0.96)))
+	var sub_lbl := _lbl(sub, 13, Color(0.82, 0.88, 0.96))
+	sub_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	v.add_child(sub_lbl)
 	return b
 
 
@@ -505,6 +578,29 @@ func _lbl(text: String, size: int, col: Color) -> Label:
 	l.add_theme_font_size_override("font_size", size)
 	l.add_theme_color_override("font_color", col)
 	return l
+
+
+class _CurrencyIcon extends Control:
+	var col: Color
+	var is_diamond: bool
+
+	func _init(p_col: Color, p_diamond: bool) -> void:
+		col = p_col
+		is_diamond = p_diamond
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+	func _draw() -> void:
+		var c: Vector2 = size * 0.5
+		if is_diamond:
+			var pts := PackedVector2Array([
+				Vector2(c.x, 1.0),
+				Vector2(size.x - 1.0, c.y),
+				Vector2(c.x, size.y - 1.0),
+				Vector2(1.0, c.y),
+			])
+			draw_colored_polygon(pts, col)
+		else:
+			draw_circle(c, minf(size.x, size.y) * 0.44, col)
 
 
 class _SlantedPanel extends Control:
