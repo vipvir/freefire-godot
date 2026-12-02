@@ -14,6 +14,10 @@ enum CAMERA_PIVOT { OVER_SHOULDER, THIRD_PERSON }
 @onready var _third_person_pivot: Node3D = $CameraSpringArm/CameraThirdPersonPivot
 @onready var _camera_raycast: RayCast3D = $PlayerCamera/CameraRayCast
 
+var is_lobby_mode: bool = true
+var is_25d_mode: bool = true
+var lobby_yaw: float = 0.25
+
 var _aim_target: Vector3
 var _aim_collider: Node
 var _pivot: Node3D
@@ -26,18 +30,30 @@ var _anchor: CharacterBody3D
 var _euler_rotation: Vector3
 var _touch_yaw := 0.0
 var _touch_pitch := 0.0
-var _target_fov := 62.0
+var _target_fov := 50.0
 
 
 func _unhandled_input(event: InputEvent) -> void:
 	_mouse_input = event is InputEventMouseMotion and Input.get_mouse_mode() == Input.MOUSE_MODE_CAPTURED
-	if _mouse_input:
+	if _mouse_input and not is_lobby_mode:
 		_rotation_input = -event.relative.x * mouse_sensitivity
 		_tilt_input = -event.relative.y * mouse_sensitivity
 
 
 func _process(delta: float) -> void:
 	if not _anchor:
+		return
+
+	var target_position := _anchor.global_position + _offset
+	target_position.y = lerp(global_position.y, _anchor._ground_height, 0.14)
+	global_position = target_position
+
+	if is_lobby_mode:
+		var offset_vec := Basis(Vector3.UP, lobby_yaw) * Vector3(0.45, 1.48, 3.15)
+		var cam_pos := _anchor.global_position + offset_vec
+		camera.global_position = cam_pos
+		camera.look_at(_anchor.global_position + Vector3(0.0, 1.05, 0.0), Vector3.UP)
+		camera.fov = lerpf(camera.fov, 44.0, minf(1.0, delta * 8.0))
 		return
 
 	_rotation_input += Input.get_action_raw_strength("camera_left") - Input.get_action_raw_strength("camera_right")
@@ -53,21 +69,22 @@ func _process(delta: float) -> void:
 		_aim_target = _camera_raycast.global_transform * _camera_raycast.target_position
 		_aim_collider = null
 
-	# Set camera controller to current ground level for the character
-	var target_position := _anchor.global_position + _offset
-	target_position.y = lerp(global_position.y, _anchor._ground_height, 0.1)
-	global_position = target_position
-
-	# Rotates camera using euler rotation
-	_euler_rotation.x += _tilt_input * delta + _touch_pitch
-	_euler_rotation.x = clamp(_euler_rotation.x, tilt_lower_limit, tilt_upper_limit)
-	_euler_rotation.y += _rotation_input * delta + _touch_yaw
-
-	transform.basis = Basis.from_euler(_euler_rotation)
-
-	camera.global_transform = _pivot.global_transform
-	camera.rotation.z = 0
-	camera.fov = lerpf(camera.fov, _target_fov, minf(1.0, delta * 12.0))
+	if is_25d_mode:
+		_euler_rotation.y += _rotation_input * delta + _touch_yaw
+		transform.basis = Basis(Vector3.UP, _euler_rotation.y)
+		var iso_offset := Basis(Vector3.UP, _euler_rotation.y) * Vector3(0.0, 11.2, -11.2)
+		var desired_pos := _anchor.global_position + iso_offset
+		camera.global_position = camera.global_position.lerp(desired_pos, minf(1.0, delta * 14.0))
+		camera.look_at(_anchor.global_position + Vector3(0.0, 1.0, 0.0), Vector3.UP)
+		camera.fov = lerpf(camera.fov, _target_fov, minf(1.0, delta * 12.0))
+	else:
+		_euler_rotation.x += _tilt_input * delta + _touch_pitch
+		_euler_rotation.x = clamp(_euler_rotation.x, tilt_lower_limit, tilt_upper_limit)
+		_euler_rotation.y += _rotation_input * delta + _touch_yaw
+		transform.basis = Basis.from_euler(_euler_rotation)
+		camera.global_transform = _pivot.global_transform
+		camera.rotation.z = 0
+		camera.fov = lerpf(camera.fov, _target_fov, minf(1.0, delta * 12.0))
 
 	_rotation_input = 0.0
 	_tilt_input = 0.0
@@ -80,7 +97,7 @@ func setup(anchor: CharacterBody3D) -> void:
 	global_transform = _anchor.global_transform
 	_offset = global_transform.origin - anchor.global_transform.origin
 	set_pivot(CAMERA_PIVOT.THIRD_PERSON)
-	camera.global_transform = camera.global_transform.interpolate_with(_pivot.global_transform, 0.1)
+	camera.global_transform = _pivot.global_transform
 	_camera_spring_arm.add_excluded_object(_anchor.get_rid())
 	_camera_raycast.add_exception_rid(_anchor.get_rid())
 

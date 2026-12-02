@@ -1,22 +1,20 @@
 class_name HeroRig
 extends Node3D
 
-const SKINS := ["wonder_woman", "michelle", "rpm", "soldier", "gdbot"]
+const SKINS := ["jorina", "wonder_woman", "rpm", "gdbot"]
 const SKIN_LABELS := {
+	"jorina": "জরিনা (Jorina)",
 	"wonder_woman": "Wonder Woman",
-	"michelle": "Michelle",
-	"rpm": "Tactical Operative",
-	"soldier": "Commando",
+	"rpm": "Operative",
 	"gdbot": "GDbot",
 }
 const SKIN_PATHS := {
+	"jorina": "res://assets/models/characters/michelle.glb",
 	"wonder_woman": "res://assets/models/characters/wonder_woman.glb",
-	"michelle": "res://assets/models/characters/michelle.glb",
 	"rpm": "res://assets/models/characters/rpm.glb",
-	"soldier": "res://assets/models/characters/soldier.glb",
 }
 
-var current_skin: String = "wonder_woman"
+var current_skin: String = "jorina"
 var current_weapon: String = "ak47"
 
 var _gdbot_skin: Node3D = null
@@ -24,6 +22,7 @@ var _model_root: Node3D = null
 var _skeleton: Skeleton3D = null
 var _gun_socket: Node3D = null
 var _gun_instance: Node3D = null
+var _jorina_scarf: Node3D = null
 var _stride_phase: float = 0.0
 var _base_y: float = 0.0
 var _bones: Dictionary = {}
@@ -74,12 +73,12 @@ func set_skin(skin_id: String) -> void:
 	_model_root = inst as Node3D
 	add_child(_model_root)
 
-	if skin_id == "soldier":
-		_model_root.rotation.y = PI
-
-	_base_y = HumanoidPoser.normalize_character_height(_model_root, 1.85)
+	_base_y = HumanoidPoser.normalize_character_height(_model_root, 1.78)
 	_skeleton = HumanoidPoser.find_skeleton(_model_root)
 	_bones = HumanoidPoser.cache_bones(_skeleton)
+
+	if skin_id == "jorina":
+		_apply_jorina_style()
 
 	_gun_socket = Node3D.new()
 	_gun_socket.name = "GunSocket"
@@ -111,7 +110,7 @@ func update_motion(delta: float, speed_ratio: float, on_floor: bool, is_aiming: 
 	if on_floor and clamped_speed > 0.06:
 		_stride_phase += delta * lerpf(7.0, 11.5, minf(clamped_speed, 1.0))
 
-	var bounce: float = absf(sin(_stride_phase)) * 0.04 * clamped_speed if on_floor else 0.0
+	var bounce: float = absf(sin(_stride_phase)) * 0.035 * clamped_speed if on_floor else 0.0
 	_model_root.position.y = _base_y + bounce
 
 	if _skeleton != null and is_instance_valid(_skeleton):
@@ -128,7 +127,54 @@ func update_motion(delta: float, speed_ratio: float, on_floor: bool, is_aiming: 
 		)
 
 
+func _apply_jorina_style() -> void:
+	# Signature desi crimson-gold tactical scarf / dupatta collar on Jorina
+	_jorina_scarf = Node3D.new()
+	_jorina_scarf.name = "JorinaDupatta"
+	add_child(_jorina_scarf)
+
+	var scarf_mat := StandardMaterial3D.new()
+	scarf_mat.albedo_color = Color(0.84, 0.14, 0.28)
+	scarf_mat.roughness = 0.65
+
+	var trim_mat := StandardMaterial3D.new()
+	trim_mat.albedo_color = Color(0.95, 0.78, 0.22)
+	trim_mat.metallic = 0.4
+	trim_mat.roughness = 0.35
+
+	var collar := MeshInstance3D.new()
+	var tor := TorusMesh.new()
+	tor.inner_radius = 0.11
+	tor.outer_radius = 0.19
+	collar.mesh = tor
+	collar.position = Vector3(0.0, 1.38, 0.01)
+	collar.rotation.x = 0.18
+	collar.scale = Vector3(1.15, 0.65, 1.0)
+	collar.material_override = scarf_mat
+	_jorina_scarf.add_child(collar)
+
+	var drape := MeshInstance3D.new()
+	var box := BoxMesh.new()
+	box.size = Vector3(0.14, 0.44, 0.05)
+	drape.mesh = box
+	drape.position = Vector3(-0.14, 1.18, -0.14)
+	drape.rotation = Vector3(-0.2, 0.0, 0.12)
+	drape.material_override = scarf_mat
+	_jorina_scarf.add_child(drape)
+
+	var band := MeshInstance3D.new()
+	var band_box := BoxMesh.new()
+	band_box.size = Vector3(0.15, 0.06, 0.06)
+	band.mesh = band_box
+	band.position = Vector3(-0.15, 0.98, -0.18)
+	band.material_override = trim_mat
+	_jorina_scarf.add_child(band)
+
+
 func _clear_custom_model() -> void:
+	if _jorina_scarf != null and is_instance_valid(_jorina_scarf):
+		_jorina_scarf.queue_free()
+	_jorina_scarf = null
 	if _gun_instance != null and is_instance_valid(_gun_instance):
 		_gun_instance.queue_free()
 	_gun_instance = null

@@ -6,7 +6,6 @@ signal eliminated(raider: BrRaider)
 const SKIN_PATHS := [
 	"res://assets/models/characters/rpm.glb",
 	"res://assets/models/characters/michelle.glb",
-	"res://assets/models/characters/soldier.glb",
 ]
 const GUN_IDS := ["ak47", "ump", "groza"]
 
@@ -228,9 +227,7 @@ func _build_visual(variant_idx: int) -> void:
 			if model is Node3D:
 				_visual_root = model as Node3D
 				add_child(_visual_root)
-				if "soldier" in skin_path:
-					_visual_root.rotation.y = PI
-				_base_y = HumanoidPoser.normalize_character_height(_visual_root, 1.85)
+				_base_y = HumanoidPoser.normalize_character_height(_visual_root, 1.78)
 				_skeleton = HumanoidPoser.find_skeleton(_visual_root)
 				_bones = HumanoidPoser.cache_bones(_skeleton)
 

@@ -3,21 +3,24 @@ extends Node
 
 const ZONE_CENTER := Vector3.ZERO
 const ZONE_STAGES := [
-	{"wait": 24.0, "shrink": 15.0, "radius": 72.0, "dps": 2.5},
-	{"wait": 20.0, "shrink": 14.0, "radius": 44.0, "dps": 5.0},
-	{"wait": 16.0, "shrink": 12.0, "radius": 24.0, "dps": 8.0},
-	{"wait": 12.0, "shrink": 10.0, "radius": 10.0, "dps": 12.0},
+	{"wait": 24.0, "shrink": 15.0, "radius": 46.0, "dps": 2.5},
+	{"wait": 20.0, "shrink": 14.0, "radius": 30.0, "dps": 5.0},
+	{"wait": 16.0, "shrink": 12.0, "radius": 18.0, "dps": 8.0},
+	{"wait": 12.0, "shrink": 10.0, "radius": 8.0, "dps": 12.0},
 ]
 
 const WEAPONS := {
-	"ak47": {"name": "AK47", "damage": 34.0, "rate": 0.14, "mag": 30, "reserve": 120, "pellets": 1, "spread": 0.015, "range": 95.0, "ads_fov": 44.0, "scope": false},
-	"ump": {"name": "UMP", "damage": 22.0, "rate": 0.095, "mag": 30, "reserve": 150, "pellets": 1, "spread": 0.022, "range": 68.0, "ads_fov": 46.0, "scope": false},
-	"groza": {"name": "GROZA", "damage": 35.0, "rate": 0.115, "mag": 30, "reserve": 120, "pellets": 1, "spread": 0.012, "range": 100.0, "ads_fov": 44.0, "scope": false},
-	"m1887": {"name": "M1887", "damage": 18.0, "rate": 0.55, "mag": 2, "reserve": 24, "pellets": 6, "spread": 0.070, "range": 28.0, "ads_fov": 48.0, "scope": false},
-	"kar98k": {"name": "KAR98K", "damage": 96.0, "rate": 0.95, "mag": 5, "reserve": 25, "pellets": 1, "spread": 0.002, "range": 150.0, "ads_fov": 22.0, "scope": true},
-	"deagle": {"name": "DEAGLE", "damage": 48.0, "rate": 0.34, "mag": 7, "reserve": 49, "pellets": 1, "spread": 0.010, "range": 60.0, "ads_fov": 48.0, "scope": false},
+	"ak47": {"name": "AK47", "damage": 34.0, "rate": 0.14, "mag": 30, "reserve": 120, "pellets": 1, "spread": 0.015, "range": 75.0, "ads_fov": 44.0, "scope": false},
+	"ump": {"name": "UMP", "damage": 22.0, "rate": 0.095, "mag": 30, "reserve": 150, "pellets": 1, "spread": 0.022, "range": 60.0, "ads_fov": 46.0, "scope": false},
+	"groza": {"name": "GROZA", "damage": 35.0, "rate": 0.115, "mag": 30, "reserve": 120, "pellets": 1, "spread": 0.012, "range": 80.0, "ads_fov": 44.0, "scope": false},
+	"m1887": {"name": "M1887", "damage": 18.0, "rate": 0.55, "mag": 2, "reserve": 24, "pellets": 6, "spread": 0.070, "range": 26.0, "ads_fov": 48.0, "scope": false},
+	"kar98k": {"name": "KAR98K", "damage": 96.0, "rate": 0.95, "mag": 5, "reserve": 25, "pellets": 1, "spread": 0.002, "range": 110.0, "ads_fov": 24.0, "scope": true},
+	"deagle": {"name": "DEAGLE", "damage": 48.0, "rate": 0.34, "mag": 7, "reserve": 49, "pellets": 1, "spread": 0.010, "range": 55.0, "ads_fov": 48.0, "scope": false},
 }
 const WEAPON_ORDER := ["ak47", "ump", "groza", "m1887", "kar98k", "deagle"]
+
+var in_lobby: bool = true
+var is_25d_mode: bool = true
 
 var hp: float = 100.0
 var max_hp: float = 100.0
@@ -28,8 +31,10 @@ var match_ended: bool = false
 
 var _player: Player = null
 var _demo_page: Node = null
+var _lobby: FreeFireLobby = null
 var _hud: MobileHud = null
 var _zone_wall: MeshInstance3D = null
+var _podium: MeshInstance3D = null
 
 var _weapon_idx: int = 0
 var _weapon_state: Dictionary = {}
@@ -39,9 +44,9 @@ var _is_aiming: bool = false
 var _zone_stage: int = 0
 var _zone_timer: float = 24.0
 var _zone_shrinking: bool = false
-var _zone_radius: float = 72.0
-var _zone_start_radius: float = 72.0
-var _zone_target_radius: float = 44.0
+var _zone_radius: float = 46.0
+var _zone_start_radius: float = 46.0
+var _zone_target_radius: float = 30.0
 var _zone_dps_tick: float = 0.0
 
 var _raiders: Array[BrRaider] = []
@@ -53,14 +58,14 @@ func _ready() -> void:
 	_player = root_scene.get_node_or_null("Player") as Player
 	_demo_page = root_scene.get_node_or_null("DemoPage")
 
-	for w_id in WEAPON_ORDER:
-		var cfg: Dictionary = WEAPONS[w_id]
-		_weapon_state[w_id] = {
-			"mag": int(cfg["mag"]),
-			"reserve": int(cfg["reserve"]),
-		}
+	_reset_weapons()
+
+	_lobby = FreeFireLobby.new()
+	add_child(_lobby)
+	_connect_lobby()
 
 	_hud = MobileHud.new()
+	_hud.visible = false
 	add_child(_hud)
 	_connect_hud()
 
@@ -73,12 +78,11 @@ func _ready() -> void:
 			if legacy_ui is Control:
 				(legacy_ui as Control).visible = false
 
-	_create_zone_wall()
-	call_deferred("_populate_island")
+	call_deferred("_setup_world_and_lobby")
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if match_ended:
+	if in_lobby or match_ended:
 		return
 	if event is InputEventKey and event.is_pressed() and not event.is_echo():
 		var key := event as InputEventKey
@@ -86,10 +90,12 @@ func _unhandled_input(event: InputEvent) -> void:
 			reload_weapon()
 		elif key.keycode == KEY_H:
 			use_medkit()
+		elif key.keycode == KEY_V:
+			toggle_view_mode()
 
 
 func _process(delta: float) -> void:
-	if match_ended:
+	if in_lobby or match_ended:
 		return
 
 	if _fire_cd > 0.0:
@@ -103,21 +109,108 @@ func get_current_weapon_id() -> String:
 	return WEAPON_ORDER[_weapon_idx % WEAPON_ORDER.size()]
 
 
+func toggle_view_mode() -> void:
+	is_25d_mode = not is_25d_mode
+	if _player != null:
+		var cam_ctrl := _player.get_node_or_null("CameraController") as CameraController
+		if cam_ctrl != null:
+			cam_ctrl.is_25d_mode = is_25d_mode
+			cam_ctrl.set_target_fov(48.0 if is_25d_mode else 62.0)
+	_sync_lobby()
+	if not in_lobby:
+		_hud.show_toast("View: ২.৫ডি (2.5D)" if is_25d_mode else "View: ফ্রীফায়ার ৩ডি (3D)")
+
+
+func start_match() -> void:
+	in_lobby = false
+	match_ended = false
+	hp = max_hp
+	armor = 50.0
+	medkits = 2
+	kills = 0
+	_zone_stage = 0
+	_zone_shrinking = false
+	_zone_radius = 46.0
+	_zone_timer = float(ZONE_STAGES[0]["wait"])
+	_reset_weapons()
+
+	if _podium != null and is_instance_valid(_podium):
+		_podium.visible = false
+	if _zone_wall != null and is_instance_valid(_zone_wall):
+		_zone_wall.visible = true
+		_zone_wall.scale = Vector3(_zone_radius, 1.0, _zone_radius)
+
+	_lobby.visible = false
+	_hud.hide_match_result()
+	_hud.visible = true
+
+	if _player != null:
+		_player.global_position = Vector3(0.0, 0.25, -18.0)
+		_player.velocity = Vector3.ZERO
+		if _player.hero_rig != null:
+			_player.hero_rig.set_weapon(get_current_weapon_id())
+		var cam_ctrl := _player.get_node_or_null("CameraController") as CameraController
+		if cam_ctrl != null:
+			cam_ctrl.is_lobby_mode = false
+			cam_ctrl.is_25d_mode = is_25d_mode
+			cam_ctrl.set_target_fov(48.0 if is_25d_mode else 62.0)
+
+	if not (DisplayServer.is_touchscreen_available() or OS.has_feature("mobile")):
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
+	_spawn_match_entities()
+	_hud.show_toast("কেরানীগঞ্জ · Match Started!")
+
+
+func return_to_lobby() -> void:
+	in_lobby = true
+	match_ended = false
+	_clear_match_entities()
+	if _zone_wall != null and is_instance_valid(_zone_wall):
+		_zone_wall.visible = false
+	if _podium != null and is_instance_valid(_podium):
+		_podium.visible = true
+
+	_hud.hide_match_result()
+	_hud.visible = false
+	_lobby.visible = true
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+
+	if _player != null:
+		_player.global_position = Vector3(0.0, 0.35, -3.5)
+		_player.velocity = Vector3.ZERO
+		var cam_ctrl := _player.get_node_or_null("CameraController") as CameraController
+		if cam_ctrl != null:
+			cam_ctrl.is_lobby_mode = true
+	_sync_lobby()
+
+
+func get_25d_aim_dir(fallback: Vector3) -> Vector3:
+	var target: BrRaider = _find_nearest_enemy(32.0)
+	if target != null and _player != null:
+		var delta := target.global_position - _player.global_position
+		delta.y = 0.0
+		if delta.length_squared() > 0.01:
+			return delta.normalized()
+	return fallback
+
+
 func set_aim_state(aiming: bool) -> void:
 	_is_aiming = aiming
-	if _player == null:
+	if _player == null or in_lobby:
 		return
 	var cam_ctrl: CameraController = _player.get_node_or_null("CameraController") as CameraController
 	if cam_ctrl == null:
 		return
 	var w_id: String = get_current_weapon_id()
 	var cfg: Dictionary = WEAPONS[w_id]
-	var fov: float = float(cfg["ads_fov"]) if aiming else 62.0
+	var base_fov: float = 48.0 if is_25d_mode else 62.0
+	var fov: float = float(cfg["ads_fov"]) if aiming else base_fov
 	cam_ctrl.set_target_fov(fov)
 
 
 func try_fire_weapon() -> bool:
-	if match_ended or _player == null or _fire_cd > 0.0:
+	if in_lobby or match_ended or _player == null or _fire_cd > 0.0:
 		return false
 
 	var w_id: String = get_current_weapon_id()
@@ -131,27 +224,40 @@ func try_fire_weapon() -> bool:
 	st["mag"] = mag - 1
 	_fire_cd = float(cfg["rate"])
 
-	var cam_ctrl: CameraController = _player.get_node_or_null("CameraController") as CameraController
-	if cam_ctrl == null or cam_ctrl.camera == null:
-		return false
-
-	var cam: Camera3D = cam_ctrl.camera
-	var origin: Vector3 = cam.global_position + (-cam.global_transform.basis.z * 1.4)
-	var forward: Vector3 = -cam.global_transform.basis.z
 	var w_range: float = float(cfg["range"])
 	var spread: float = float(cfg["spread"]) * (0.35 if _is_aiming else 1.0)
 	var pellets: int = int(cfg["pellets"])
 	var dmg: float = float(cfg["damage"])
 	var space: PhysicsDirectSpaceState3D = _player.get_world_3d().direct_space_state
 
-	var flat_fwd := Vector3(forward.x, 0.0, forward.z).normalized()
-	var muzzle: Vector3 = _player.global_position + Vector3(0.0, 1.32, 0.0) + flat_fwd * 0.65
-	var any_hit: bool = false
+	var origin: Vector3
+	var forward: Vector3
+	var muzzle: Vector3
 
+	if is_25d_mode:
+		var aim_dir: Vector3 = get_25d_aim_dir(_player._last_strong_direction)
+		aim_dir.y = 0.0
+		if aim_dir.length_squared() < 0.001:
+			aim_dir = Vector3.BACK
+		aim_dir = aim_dir.normalized()
+		origin = _player.global_position + Vector3(0.0, 1.25, 0.0)
+		forward = aim_dir
+		muzzle = origin + aim_dir * 0.65
+	else:
+		var cam_ctrl: CameraController = _player.get_node_or_null("CameraController") as CameraController
+		if cam_ctrl == null or cam_ctrl.camera == null:
+			return false
+		var cam: Camera3D = cam_ctrl.camera
+		origin = cam.global_position + (-cam.global_transform.basis.z * 1.4)
+		forward = -cam.global_transform.basis.z
+		var flat_fwd := Vector3(forward.x, 0.0, forward.z).normalized()
+		muzzle = _player.global_position + Vector3(0.0, 1.28, 0.0) + flat_fwd * 0.65
+
+	var any_hit: bool = false
 	for i in pellets:
 		var dir: Vector3 = (forward + Vector3(
 			randf_range(-spread, spread),
-			randf_range(-spread, spread),
+			randf_range(-spread * 0.4, spread * 0.4) if is_25d_mode else randf_range(-spread, spread),
 			randf_range(-spread, spread)
 		)).normalized()
 		var end_pos: Vector3 = origin + dir * w_range
@@ -165,13 +271,13 @@ func try_fire_weapon() -> bool:
 			var col: Object = result["collider"]
 			if col != null and (col is Node) and (col as Node).is_in_group("damageables"):
 				var target := col as Node3D
-				var is_head: bool = hit_pos.y > target.global_position.y + 1.38
+				var is_head: bool = hit_pos.y > target.global_position.y + 1.35
 				var final_dmg: float = dmg * (1.75 if is_head else 1.0)
 				any_hit = true
 				if target.has_method("take_damage"):
-					target.call("take_damage", final_dmg, is_head, dir * 10.0)
+					target.call("take_damage", final_dmg, is_head, dir * 8.0)
 				elif target.has_method("damage"):
-					target.call("damage", hit_pos - target.global_position, dir * 18.0)
+					target.call("damage", hit_pos - target.global_position, dir * 16.0)
 
 		spawn_tracer(muzzle, hit_pos, Color(1.0, 0.88, 0.35))
 
@@ -194,7 +300,8 @@ func reload_weapon() -> void:
 	st["mag"] = cur_mag + load_amt
 	st["reserve"] = reserve - load_amt
 	_fire_cd = 0.65
-	_hud.show_toast("Reloaded %s" % str(cfg["name"]))
+	if not in_lobby:
+		_hud.show_toast("Reloaded %s" % str(cfg["name"]))
 
 
 func swap_weapon() -> void:
@@ -202,11 +309,13 @@ func swap_weapon() -> void:
 	var w_id: String = get_current_weapon_id()
 	if _player != null and _player.hero_rig != null:
 		_player.hero_rig.set_weapon(w_id)
-	_hud.show_toast("Equipped %s" % str(WEAPONS[w_id]["name"]))
+	_sync_lobby()
+	if not in_lobby:
+		_hud.show_toast("Equipped %s" % str(WEAPONS[w_id]["name"]))
 
 
 func use_medkit() -> void:
-	if match_ended or medkits <= 0 or hp >= max_hp:
+	if in_lobby or match_ended or medkits <= 0 or hp >= max_hp:
 		return
 	medkits -= 1
 	hp = minf(max_hp, hp + 45.0)
@@ -214,7 +323,7 @@ func use_medkit() -> void:
 
 
 func damage_player(amount: float, _from_pos: Vector3) -> void:
-	if match_ended:
+	if in_lobby or match_ended:
 		return
 	var absorbed: float = minf(armor, amount * 0.5)
 	armor = maxf(0.0, armor - absorbed)
@@ -230,7 +339,7 @@ func spawn_tracer(from_pos: Vector3, to_pos: Vector3, col: Color) -> void:
 		return
 	var beam := MeshInstance3D.new()
 	var box := BoxMesh.new()
-	box.size = Vector3(0.04, 0.04, dist)
+	box.size = Vector3(0.045, 0.045, dist)
 	beam.mesh = box
 	var mat := StandardMaterial3D.new()
 	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
@@ -246,6 +355,46 @@ func spawn_tracer(from_pos: Vector3, to_pos: Vector3, col: Color) -> void:
 	var tw := beam.create_tween()
 	tw.tween_interval(0.06)
 	tw.tween_callback(beam.queue_free)
+
+
+func _reset_weapons() -> void:
+	for w_id in WEAPON_ORDER:
+		var cfg: Dictionary = WEAPONS[w_id]
+		_weapon_state[w_id] = {
+			"mag": int(cfg["mag"]),
+			"reserve": int(cfg["reserve"]),
+		}
+
+
+func _find_nearest_enemy(max_dist: float) -> BrRaider:
+	if _player == null:
+		return null
+	var best: BrRaider = null
+	var best_d2: float = max_dist * max_dist
+	for r in _raiders:
+		if is_instance_valid(r) and not r.is_dead:
+			var d2: float = _player.global_position.distance_squared_to(r.global_position)
+			if d2 < best_d2:
+				best_d2 = d2
+				best = r
+	return best
+
+
+func _connect_lobby() -> void:
+	_lobby.start_match_pressed.connect(start_match)
+	_lobby.cycle_character_pressed.connect(func() -> void:
+		if _player != null and _player.hero_rig != null:
+			_player.hero_rig.cycle_skin()
+			_sync_lobby()
+	)
+	_lobby.cycle_weapon_pressed.connect(swap_weapon)
+	_lobby.toggle_view_mode_pressed.connect(toggle_view_mode)
+	_lobby.spin_stage_dragged.connect(func(dx: float) -> void:
+		if _player != null:
+			var cam_ctrl := _player.get_node_or_null("CameraController") as CameraController
+			if cam_ctrl != null:
+				cam_ctrl.lobby_yaw -= dx * 0.008
+	)
 
 
 func _connect_hud() -> void:
@@ -279,14 +428,36 @@ func _connect_hud() -> void:
 			_player.hero_rig.cycle_skin()
 			_hud.show_toast("Hero: %s" % _player.hero_rig.get_skin_label())
 	)
+	_hud.toggle_view_pressed.connect(toggle_view_mode)
 	_hud.pause_pressed.connect(func() -> void:
 		if _demo_page != null and _demo_page.has_method("pause_demo"):
 			_demo_page.call("pause_demo")
 	)
-	_hud.restart_pressed.connect(func() -> void:
-		get_tree().paused = false
-		get_tree().reload_current_scene()
-	)
+	_hud.restart_pressed.connect(start_match)
+	_hud.lobby_pressed.connect(return_to_lobby)
+
+
+func _setup_world_and_lobby() -> void:
+	KeraniganjArena.build_arena(get_parent())
+	_create_zone_wall()
+	_zone_wall.visible = false
+
+	# Glowing Lobby Podium stand on Keraniganj crossroads
+	_podium = MeshInstance3D.new()
+	var cm := CylinderMesh.new()
+	cm.top_radius = 1.25
+	cm.bottom_radius = 1.45
+	cm.height = 0.06
+	_podium.mesh = cm
+	var p_mat := StandardMaterial3D.new()
+	p_mat.albedo_color = Color(0.14, 0.22, 0.34)
+	p_mat.emission_enabled = true
+	p_mat.emission = Color(0.2, 0.65, 1.0) * 0.25
+	_podium.material_override = p_mat
+	get_parent().add_child(_podium)
+	_podium.global_position = Vector3(0.0, 0.05, -3.5)
+
+	return_to_lobby()
 
 
 func _create_zone_wall() -> void:
@@ -294,8 +465,8 @@ func _create_zone_wall() -> void:
 	var cyl := CylinderMesh.new()
 	cyl.top_radius = 1.0
 	cyl.bottom_radius = 1.0
-	cyl.height = 48.0
-	cyl.radial_segments = 56
+	cyl.height = 36.0
+	cyl.radial_segments = 48
 	cyl.rings = 1
 	cyl.cap_top = false
 	cyl.cap_bottom = false
@@ -312,6 +483,56 @@ func _create_zone_wall() -> void:
 	_zone_wall.scale = Vector3(_zone_radius, 1.0, _zone_radius)
 
 
+func _clear_match_entities() -> void:
+	for r in _raiders:
+		if is_instance_valid(r):
+			r.queue_free()
+	_raiders.clear()
+	for child in get_parent().get_children():
+		if child is BrLootPickup:
+			child.queue_free()
+
+
+func _spawn_match_entities() -> void:
+	_clear_match_entities()
+
+	# Spawn 6 Raiders across Keraniganj town & village
+	var raider_spots := [
+		Vector2(-14.0, -8.0),
+		Vector2(14.0, -8.0),
+		Vector2(-18.0, 12.0),
+		Vector2(16.0, 8.0),
+		Vector2(0.0, 22.0),
+		Vector2(26.0, -14.0),
+	]
+	for i in raider_spots.size():
+		var pt: Vector2 = raider_spots[i]
+		var raider := BrRaider.new()
+		raider.setup(self, _player, i)
+		raider.zone_center = ZONE_CENTER
+		raider.zone_radius = _zone_radius
+		get_parent().add_child(raider)
+		raider.global_position = Vector3(pt.x, 0.2, pt.y)
+		raider.eliminated.connect(_on_raider_eliminated)
+		_raiders.append(raider)
+
+	var loot_table := [
+		{"kind": "gun", "id": "groza", "amt": 30, "pos": Vector2(-5.5, -12.0)},
+		{"kind": "gun", "id": "kar98k", "amt": 10, "pos": Vector2(5.5, -10.0)},
+		{"kind": "gun", "id": "m1887", "amt": 8, "pos": Vector2(-8.0, 2.0)},
+		{"kind": "medkit", "id": "medkit", "amt": 1, "pos": Vector2(8.0, 2.0)},
+		{"kind": "armor", "id": "armor", "amt": 45, "pos": Vector2(12.0, 14.0)},
+		{"kind": "medkit", "id": "medkit", "amt": 1, "pos": Vector2(-12.0, 18.0)},
+	]
+	for l in loot_table:
+		var pos2: Vector2 = l["pos"] as Vector2
+		var pickup := BrLootPickup.new()
+		pickup.setup(str(l["kind"]), str(l["id"]), int(l["amt"]))
+		get_parent().add_child(pickup)
+		pickup.global_position = Vector3(pos2.x, 0.05, pos2.y)
+		pickup.collected.connect(_on_loot_collected)
+
+
 func _update_zone(delta: float) -> void:
 	var cfg: Dictionary = ZONE_STAGES[mini(_zone_stage, ZONE_STAGES.size() - 1)]
 	_zone_timer -= delta
@@ -320,7 +541,7 @@ func _update_zone(delta: float) -> void:
 			_zone_shrinking = true
 			_zone_timer = float(cfg["shrink"])
 			_zone_start_radius = _zone_radius
-			_zone_target_radius = float(cfg["radius"]) * 0.65 if _zone_stage < ZONE_STAGES.size() - 1 else 8.0
+			_zone_target_radius = float(cfg["radius"]) * 0.65 if _zone_stage < ZONE_STAGES.size() - 1 else 6.0
 			_hud.show_toast("Safe Zone is shrinking!")
 	else:
 		var total_shrink: float = maxf(1.0, float(cfg["shrink"]))
@@ -353,53 +574,6 @@ func _update_zone(delta: float) -> void:
 				damage_player(float(cfg["dps"]) * 0.5, ZONE_CENTER)
 
 	_hud.update_zone(_zone_stage + 1, ZONE_STAGES.size(), _zone_shrinking, maxf(0.0, _zone_timer), outside)
-
-
-func _populate_island() -> void:
-	BermudaArena.build_arena(get_parent())
-
-	if _player != null:
-		_player.global_position = Vector3(0.0, 0.3, -36.0)
-		_player.velocity = Vector3.ZERO
-
-	# Spawn 7 Free Fire Raiders across the Bermuda compounds & crossroads
-	var raider_spots := [
-		Vector2(-15.0, -8.0),
-		Vector2(16.0, -10.0),
-		Vector2(-24.0, 14.0),
-		Vector2(20.0, 16.0),
-		Vector2(0.0, 26.0),
-		Vector2(-32.0, -24.0),
-		Vector2(30.0, -26.0),
-	]
-	for i in raider_spots.size():
-		var pt: Vector2 = raider_spots[i]
-		var raider := BrRaider.new()
-		raider.setup(self, _player, i)
-		raider.zone_center = ZONE_CENTER
-		raider.zone_radius = _zone_radius
-		get_parent().add_child(raider)
-		raider.global_position = Vector3(pt.x, 0.2, pt.y)
-		raider.eliminated.connect(_on_raider_eliminated)
-		_raiders.append(raider)
-
-	# Ground loot pickups placed cleanly near player spawn & road compounds
-	var loot_table := [
-		{"kind": "gun", "id": "groza", "amt": 30, "pos": Vector2(-3.0, -24.0)},
-		{"kind": "gun", "id": "kar98k", "amt": 10, "pos": Vector2(3.5, -20.0)},
-		{"kind": "gun", "id": "m1887", "amt": 8, "pos": Vector2(-6.0, -10.0)},
-		{"kind": "medkit", "id": "medkit", "amt": 1, "pos": Vector2(3.0, -6.0)},
-		{"kind": "armor", "id": "armor", "amt": 45, "pos": Vector2(-10.0, 4.0)},
-		{"kind": "medkit", "id": "medkit", "amt": 1, "pos": Vector2(8.0, 12.0)},
-		{"kind": "armor", "id": "armor", "amt": 45, "pos": Vector2(2.0, 20.0)},
-	]
-	for l in loot_table:
-		var pos2: Vector2 = l["pos"] as Vector2
-		var pickup := BrLootPickup.new()
-		pickup.setup(str(l["kind"]), str(l["id"]), int(l["amt"]))
-		get_parent().add_child(pickup)
-		pickup.global_position = Vector3(pos2.x, 0.05, pos2.y)
-		pickup.collected.connect(_on_loot_collected)
 
 
 func _on_loot_collected(_pickup: BrLootPickup, kind: String, item_id: String, amount: int) -> void:
@@ -452,6 +626,14 @@ func _finish_match(victory: bool) -> void:
 	_hud.show_match_result(victory, rank, kills)
 
 
+func _sync_lobby() -> void:
+	if _lobby == null:
+		return
+	var skin_lbl: String = _player.hero_rig.get_skin_label() if (_player != null and _player.hero_rig != null) else "জরিনা (Jorina)"
+	var w_name: String = str(WEAPONS[get_current_weapon_id()]["name"])
+	_lobby.sync_lobby(skin_lbl, w_name, is_25d_mode)
+
+
 func _sync_hud() -> void:
 	var alive: int = (1 if hp > 0.0 else 0) + _count_alive_raiders()
 	_hud.update_vitals(hp, max_hp, armor, medkits, alive, kills)
@@ -459,9 +641,9 @@ func _sync_hud() -> void:
 	var w_id: String = get_current_weapon_id()
 	var cfg: Dictionary = WEAPONS[w_id]
 	var st: Dictionary = _weapon_state[w_id]
-	var skin_lbl: String = _player.hero_rig.get_skin_label() if (_player != null and _player.hero_rig != null) else "Wonder Woman"
-	var scope_on: bool = _is_aiming and bool(cfg["scope"])
-	_hud.update_weapon(str(cfg["name"]), int(st["mag"]), int(st["reserve"]), skin_lbl, scope_on)
+	var skin_lbl: String = _player.hero_rig.get_skin_label() if (_player != null and _player.hero_rig != null) else "জরিনা (Jorina)"
+	var scope_on: bool = _is_aiming and bool(cfg["scope"]) and not is_25d_mode
+	_hud.update_weapon(str(cfg["name"]), int(st["mag"]), int(st["reserve"]), skin_lbl, scope_on, is_25d_mode)
 
 	if _player != null:
 		var enemy_pts: Array[Vector3] = []

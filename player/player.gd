@@ -79,10 +79,7 @@ func _ready() -> void:
 	_character_skin.add_child(hero_rig)
 	hero_rig.setup(_character_skin)
 
-	if DisplayServer.is_touchscreen_available() or OS.has_feature("mobile"):
-		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
-	else:
-		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	_camera_controller.setup(self)
 	_grenade_aim_controller.visible = false
 	weapon_switched.emit(WEAPON_TYPE.keys()[0])
@@ -102,6 +99,17 @@ func _physics_process(delta: float) -> void:
 		_ground_height = global_position.y + _ground_shapecast.target_position.y
 	if global_position.y < _ground_height:
 		_ground_height = global_position.y
+
+	if _camera_controller != null and _camera_controller.is_lobby_mode:
+		velocity.x = 0.0
+		velocity.z = 0.0
+		velocity.y += _gravity * delta
+		_last_strong_direction = Vector3.BACK
+		_orient_character_to_direction(_last_strong_direction, delta)
+		if hero_rig != null:
+			hero_rig.update_motion(delta, 0.0, is_on_floor(), false, 0.0)
+		move_and_slide()
+		return
 
 	# Swap weapons
 	if Input.is_action_just_pressed("swap_weapons"):
@@ -137,10 +145,16 @@ func _physics_process(delta: float) -> void:
 	if _move_direction.length() > 0.2:
 		_last_strong_direction = _move_direction.normalized()
 	if is_aiming or _fire_face_timer > 0.0:
-		var cam_fwd := _camera_controller.global_transform.basis * Vector3.MODEL_FRONT
-		cam_fwd.y = 0.0
-		if cam_fwd.length_squared() > 0.001:
-			_last_strong_direction = cam_fwd.normalized()
+		if _camera_controller.is_25d_mode and br_manager != null and br_manager.has_method("get_25d_aim_dir"):
+			var lock_dir: Vector3 = br_manager.call("get_25d_aim_dir", _last_strong_direction) as Vector3
+			lock_dir.y = 0.0
+			if lock_dir.length_squared() > 0.001:
+				_last_strong_direction = lock_dir.normalized()
+		else:
+			var cam_fwd := _camera_controller.global_transform.basis * Vector3.MODEL_FRONT
+			cam_fwd.y = 0.0
+			if cam_fwd.length_squared() > 0.001:
+				_last_strong_direction = cam_fwd.normalized()
 
 	_orient_character_to_direction(_last_strong_direction, delta)
 

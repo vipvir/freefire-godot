@@ -8,8 +8,10 @@ signal reload_pressed()
 signal heal_pressed()
 signal swap_weapon_pressed()
 signal cycle_skin_pressed()
+signal toggle_view_pressed()
 signal pause_pressed()
 signal restart_pressed()
+signal lobby_pressed()
 signal move_vector_changed(vec: Vector2)
 signal look_dragged(delta: Vector2)
 
@@ -29,6 +31,7 @@ var _medkit_btn: Button
 var _reload_btn: Button
 var _swap_btn: Button
 var _pause_btn: Button
+var _view_toggle_btn: Button
 var _toast_label: Label
 var _hitmarker: Control
 var _scope_overlay: Control
@@ -56,7 +59,6 @@ var _stick_touch_id: int = -1
 var _look_touch_id: int = -1
 var _fire_touch_id: int = -1
 var _stick_center: Vector2 = Vector2.ZERO
-var _stick_default_rect_pos: Vector2 = Vector2.ZERO
 var _stick_radius: float = 76.0
 var _toast_timer: float = 0.0
 var _hitmarker_timer: float = 0.0
@@ -65,7 +67,7 @@ var _damage_alpha: float = 0.0
 var _radar_player_pos := Vector3.ZERO
 var _radar_player_yaw: float = 0.0
 var _radar_zone_center := Vector3.ZERO
-var _radar_zone_radius: float = 72.0
+var _radar_zone_radius: float = 46.0
 var _radar_enemy_positions: Array[Vector3] = []
 
 
@@ -78,6 +80,8 @@ func _ready() -> void:
 
 
 func _process(delta: float) -> void:
+	if not visible:
+		return
 	if _toast_timer > 0.0:
 		_toast_timer -= delta
 		if _toast_timer <= 0.0:
@@ -95,7 +99,7 @@ func _process(delta: float) -> void:
 
 
 func _input(event: InputEvent) -> void:
-	if not touch_controls_enabled or get_tree().paused or _end_overlay.visible:
+	if not visible or not touch_controls_enabled or get_tree().paused or _end_overlay.visible:
 		return
 
 	if event is InputEventScreenTouch:
@@ -131,7 +135,6 @@ func _handle_touch_down(idx: int, pos: Vector2) -> void:
 
 	if pos.x < screen_w * 0.42 and pos.y > screen_h * 0.28 and _stick_touch_id == -1:
 		_stick_touch_id = idx
-		_stick_default_rect_pos = _stick_base.position
 		var half := _stick_base.size * 0.5
 		var clamped := Vector2(
 			clampf(pos.x, half.x + 12.0, screen_w * 0.40 - half.x),
@@ -199,6 +202,7 @@ func _is_over_interactive_hud(pos: Vector2) -> bool:
 		_reload_btn,
 		_swap_btn,
 		_touch_toggle_btn,
+		_view_toggle_btn,
 		_pause_btn,
 	]
 	for ctrl in areas:
@@ -217,18 +221,19 @@ func update_vitals(hp: float, max_hp: float, armor: float, medkits: int, alive: 
 	_medkit_btn.text = "HEAL [%d]" % medkits
 
 
-func update_weapon(w_name: String, mag: int, reserve: int, skin_label: String, scope_active: bool) -> void:
+func update_weapon(w_name: String, mag: int, reserve: int, skin_label: String, scope_active: bool, is_25d: bool) -> void:
 	_weapon_label.text = w_name.to_upper()
 	_ammo_label.text = "%d / %d" % [mag, reserve]
 	_skin_button.text = "Hero: %s ↻" % skin_label
 	_scope_overlay.visible = scope_active
+	_view_toggle_btn.text = "2.5D" if is_25d else "3D"
 
 
 func update_zone(stage: int, max_stages: int, is_shrinking: bool, timer_sec: float, outside_zone: bool) -> void:
 	var mins: int = int(timer_sec) / 60
 	var secs: int = int(timer_sec) % 60
 	var status: String = "SHRINKING" if is_shrinking else "HOLD"
-	_zone_label.text = "ZONE %d/%d · %s %d:%02d" % [stage, max_stages, status, mins, secs]
+	_zone_label.text = "কেরানীগঞ্জ · ZONE %d/%d · %s %d:%02d" % [stage, max_stages, status, mins, secs]
 	_zone_warn_label.visible = outside_zone
 
 
@@ -263,7 +268,11 @@ func show_match_result(victory: bool, rank: int, kills: int) -> void:
 	else:
 		_end_title.text = "ELIMINATED · #%d" % rank
 		_end_title.add_theme_color_override("font_color", Color(1.0, 0.34, 0.30))
-	_end_stats.text = "Eliminations: %d" % kills
+	_end_stats.text = "Keraniganj · Eliminations: %d" % kills
+
+
+func hide_match_result() -> void:
+	_end_overlay.visible = false
 
 
 func _toggle_touch() -> void:
@@ -277,9 +286,15 @@ func _sync_touch_visibility() -> void:
 
 
 func _build_ui() -> void:
+	var sys_font := SystemFont.new()
+	sys_font.font_names = PackedStringArray(["Noto Sans Bengali", "Roboto", "sans-serif"])
+	var theme_obj := Theme.new()
+	theme_obj.default_font = sys_font
+
 	var root := Control.new()
 	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.theme = theme_obj
 	add_child(root)
 
 	_damage_vignette = ColorRect.new()
@@ -337,7 +352,7 @@ func _build_ui() -> void:
 	var top_row := HBoxContainer.new()
 	top_row.add_theme_constant_override("separation", 14)
 	tl_vbox.add_child(top_row)
-	_alive_label = _make_label("8 ALIVE", 22, Color(1.0, 0.56, 0.18))
+	_alive_label = _make_label("7 ALIVE", 22, Color(1.0, 0.56, 0.18))
 	_kills_label = _make_label("0 KILLS", 20, Color(0.92, 0.95, 1.0))
 	top_row.add_child(_alive_label)
 	top_row.add_child(_kills_label)
@@ -368,19 +383,19 @@ func _build_ui() -> void:
 	ar_row.add_child(_armor_bar)
 
 	_skin_button = Button.new()
-	_skin_button.text = "Hero: Wonder Woman ↻"
+	_skin_button.text = "Hero: জরিনা (Jorina) ↻"
 	_skin_button.custom_minimum_size = Vector2(260, 36)
 	_skin_button.add_theme_font_size_override("font_size", 16)
 	_skin_button.pressed.connect(func() -> void: cycle_skin_pressed.emit())
 	tl_vbox.add_child(_skin_button)
 
-	_tc_panel = _make_panel(Vector2(0, 20), Vector2(430, 52))
+	_tc_panel = _make_panel(Vector2(0, 20), Vector2(490, 52))
 	_tc_panel.anchor_left = 0.5
 	_tc_panel.anchor_right = 0.5
-	_tc_panel.offset_left = -215
-	_tc_panel.offset_right = 215
+	_tc_panel.offset_left = -245
+	_tc_panel.offset_right = 245
 	root.add_child(_tc_panel)
-	_zone_label = _make_label("ZONE 1/4 · HOLD 0:24", 21, Color(0.74, 0.9, 1.0))
+	_zone_label = _make_label("কেরানীগঞ্জ · ZONE 1/4 · HOLD 0:24", 20, Color(0.74, 0.9, 1.0))
 	_zone_label.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_zone_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_zone_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
@@ -411,33 +426,39 @@ func _build_ui() -> void:
 	_tr_vbox = VBoxContainer.new()
 	_tr_vbox.anchor_left = 1.0
 	_tr_vbox.anchor_right = 1.0
-	_tr_vbox.offset_left = -200
+	_tr_vbox.offset_left = -210
 	_tr_vbox.offset_right = -24
 	_tr_vbox.offset_top = 20
 	_tr_vbox.offset_bottom = 270
 	_tr_vbox.add_theme_constant_override("separation", 8)
 	root.add_child(_tr_vbox)
 
-	var radar_panel := _make_panel(Vector2.ZERO, Vector2(170, 170))
-	radar_panel.custom_minimum_size = Vector2(170, 170)
+	var radar_panel := _make_panel(Vector2.ZERO, Vector2(180, 180))
+	radar_panel.custom_minimum_size = Vector2(180, 180)
 	_tr_vbox.add_child(radar_panel)
 	_radar = _RadarView.new(self)
 	_radar.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	radar_panel.add_child(_radar)
 
 	var tr_btns := HBoxContainer.new()
-	tr_btns.add_theme_constant_override("separation", 8)
+	tr_btns.add_theme_constant_override("separation", 6)
 	_tr_vbox.add_child(tr_btns)
 
+	_view_toggle_btn = Button.new()
+	_view_toggle_btn.text = "2.5D"
+	_view_toggle_btn.custom_minimum_size = Vector2(54, 38)
+	_view_toggle_btn.pressed.connect(func() -> void: toggle_view_pressed.emit())
+	tr_btns.add_child(_view_toggle_btn)
+
 	_touch_toggle_btn = Button.new()
-	_touch_toggle_btn.text = "Touch: ON"
-	_touch_toggle_btn.custom_minimum_size = Vector2(106, 38)
+	_touch_toggle_btn.text = "Touch"
+	_touch_toggle_btn.custom_minimum_size = Vector2(72, 38)
 	_touch_toggle_btn.pressed.connect(_toggle_touch)
 	tr_btns.add_child(_touch_toggle_btn)
 
 	_pause_btn = Button.new()
 	_pause_btn.text = "II"
-	_pause_btn.custom_minimum_size = Vector2(56, 38)
+	_pause_btn.custom_minimum_size = Vector2(44, 38)
 	_pause_btn.pressed.connect(func() -> void: pause_pressed.emit())
 	tr_btns.add_child(_pause_btn)
 
@@ -513,26 +534,38 @@ func _build_ui() -> void:
 	end_vbox.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
 	end_vbox.offset_left = -240
 	end_vbox.offset_right = 240
-	end_vbox.offset_top = -120
-	end_vbox.offset_bottom = 120
+	end_vbox.offset_top = -140
+	end_vbox.offset_bottom = 140
 	end_vbox.alignment = BoxContainer.ALIGNMENT_CENTER
-	end_vbox.add_theme_constant_override("separation", 18)
+	end_vbox.add_theme_constant_override("separation", 16)
 	_end_overlay.add_child(end_vbox)
 
 	_end_title = _make_label("BOOYAH!", 52, Color(1.0, 0.85, 0.25))
 	_end_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	end_vbox.add_child(_end_title)
 
-	_end_stats = _make_label("Eliminations: 0", 26, Color.WHITE)
+	_end_stats = _make_label("Keraniganj · Eliminations: 0", 24, Color.WHITE)
 	_end_stats.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	end_vbox.add_child(_end_stats)
 
+	var end_btns := HBoxContainer.new()
+	end_btns.alignment = BoxContainer.ALIGNMENT_CENTER
+	end_btns.add_theme_constant_override("separation", 18)
+	end_vbox.add_child(end_btns)
+
+	var lobby_btn := Button.new()
+	lobby_btn.text = "LOBBY"
+	lobby_btn.custom_minimum_size = Vector2(180, 60)
+	lobby_btn.add_theme_font_size_override("font_size", 22)
+	lobby_btn.pressed.connect(func() -> void: lobby_pressed.emit())
+	end_btns.add_child(lobby_btn)
+
 	var replay_btn := Button.new()
 	replay_btn.text = "PLAY AGAIN"
-	replay_btn.custom_minimum_size = Vector2(240, 64)
-	replay_btn.add_theme_font_size_override("font_size", 24)
+	replay_btn.custom_minimum_size = Vector2(200, 60)
+	replay_btn.add_theme_font_size_override("font_size", 22)
 	replay_btn.pressed.connect(func() -> void: restart_pressed.emit())
-	end_vbox.add_child(replay_btn)
+	end_btns.add_child(replay_btn)
 
 
 func _make_panel(pos: Vector2, p_size: Vector2) -> Panel:
@@ -597,7 +630,7 @@ class _RadarView extends Control:
 
 	func _draw() -> void:
 		var center: Vector2 = size * 0.5
-		var map_scale: float = (minf(size.x, size.y) * 0.45) / 85.0
+		var map_scale: float = (minf(size.x, size.y) * 0.45) / 52.0
 		var z_offset := Vector2(
 			_hud._radar_zone_center.x - _hud._radar_player_pos.x,
 			_hud._radar_zone_center.z - _hud._radar_player_pos.z

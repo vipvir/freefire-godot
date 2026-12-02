@@ -181,7 +181,7 @@ light_energy = 1.5
 shadow_enabled = true
 
 [node name="Player" parent="." unique_id=126940387 instance=ExtResource("2_q87gh")]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.0, 0.5, -36.0)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.0, 0.35, -3.5)
 
 [node name="JumpingPad" parent="." unique_id=241169871 instance=ExtResource("3_w2mh2")]
 transform = Transform3D(0.893364, 0, 0.449335, 0, 1, 0, -0.449335, 0, 0.893364, -35.1316, 6.60685, 19.929)
