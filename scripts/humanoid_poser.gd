@@ -45,16 +45,46 @@ static func compute_aabb(node: Node3D, parent_xform: Transform3D = Transform3D.I
 
 
 static func normalize_character_height(model: Node3D, target_height: float = 1.76) -> float:
+	model.scale = Vector3.ONE
+	model.position = Vector3.ZERO
+
+	var skel: Skeleton3D = find_skeleton(model)
+	if skel != null and skel.get_bone_count() > 0:
+		skel.force_update_all_bone_transforms()
+		var min_y: float = 99999.0
+		var max_y: float = -99999.0
+		for i in skel.get_bone_count():
+			var bone_pos_skel: Vector3 = skel.get_bone_global_pose(i).origin
+			# Transform through Skeleton3D and any scaled/rotated Armature parents into model space
+			var cur: Node = skel
+			var p: Vector3 = bone_pos_skel
+			while cur != null and cur != model:
+				if cur is Node3D:
+					p = (cur as Node3D).transform * p
+				cur = cur.get_parent()
+			min_y = minf(min_y, p.y)
+			max_y = maxf(max_y, p.y)
+
+		var skel_h: float = max_y - min_y
+		if skel_h > 0.2:
+			# Add ~0.07m for boot sole thickness below foot bones & hair above head bone
+			var full_h: float = skel_h + 0.07
+			var s: float = target_height / full_h
+			model.scale = Vector3.ONE * s
+			var base_y: float = -(min_y - 0.05) * s
+			model.position.y = base_y
+			return base_y
+
 	var res: Dictionary = compute_aabb(model, Transform3D.IDENTITY)
 	if not bool(res.get("ok", false)):
 		return 0.0
 	var box: AABB = res["box"] as AABB
 	var h: float = maxf(0.05, box.size.y)
-	var s: float = target_height / h
-	model.scale = Vector3.ONE * s
-	var base_y: float = -box.position.y * s
-	model.position.y = base_y
-	return base_y
+	var s_fb: float = target_height / h
+	model.scale = Vector3.ONE * s_fb
+	var base_fb: float = -box.position.y * s_fb
+	model.position.y = base_fb
+	return base_fb
 
 
 static func build_normalized_gun(weapon_id: String) -> Node3D:

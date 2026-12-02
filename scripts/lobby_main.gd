@@ -162,25 +162,25 @@ func _build_jorina_accessory() -> void:
 
 	var collar := MeshInstance3D.new()
 	var tor := TorusMesh.new()
-	tor.inner_radius = 0.085
-	tor.outer_radius = 0.145
+	tor.inner_radius = 0.068
+	tor.outer_radius = 0.106
 	tor.rings = 32
 	collar.mesh = tor
-	collar.position = Vector3(0.0, 1.44, 0.015)
-	collar.rotation.x = 0.16
-	collar.scale = Vector3(1.12, 0.58, 0.96)
+	collar.position = Vector3(0.0, 1.43, 0.015)
+	collar.rotation.x = 0.22
+	collar.scale = Vector3(1.08, 0.55, 0.92)
 	collar.material_override = _scarf_mat
 	_jorina_scarf.add_child(collar)
 
 	var trim_ring := MeshInstance3D.new()
 	var t_tor := TorusMesh.new()
-	t_tor.inner_radius = 0.132
-	t_tor.outer_radius = 0.150
+	t_tor.inner_radius = 0.095
+	t_tor.outer_radius = 0.110
 	t_tor.rings = 32
 	trim_ring.mesh = t_tor
-	trim_ring.position = Vector3(0.0, 1.425, 0.018)
-	trim_ring.rotation.x = 0.16
-	trim_ring.scale = Vector3(1.12, 0.58, 0.96)
+	trim_ring.position = Vector3(0.0, 1.418, 0.018)
+	trim_ring.rotation.x = 0.22
+	trim_ring.scale = Vector3(1.08, 0.55, 0.92)
 	trim_ring.material_override = _trim_mat
 	_jorina_scarf.add_child(trim_ring)
 

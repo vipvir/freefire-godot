@@ -37,6 +37,7 @@ const MODES := [
 ]
 
 var _profile_name_lbl: Label
+var _avatar_lbl: Label
 var _mode_title_lbl: Label
 var _mode_sub_lbl: Label
 var _drawer_panel: Panel
@@ -136,6 +137,8 @@ func _open_drawer(kind: String) -> void:
 				card.pressed.connect(func() -> void:
 					_current_char = c_id
 					_profile_name_lbl.text = str(ch["name"])
+					if _avatar_lbl != null:
+						_avatar_lbl.text = str(ch["name"]).substr(0, 1)
 					character_selected.emit(c_id)
 					_open_drawer("")
 					_open_drawer("character")
@@ -216,11 +219,11 @@ func _build_ui() -> void:
 	avatar.position = Vector2(14, 11)
 	avatar.size = Vector2(62, 62)
 	prof.add_child(avatar)
-	var av_txt := _lbl("J", 32, Color.WHITE)
-	av_txt.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	av_txt.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	av_txt.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	avatar.add_child(av_txt)
+	_avatar_lbl = _lbl("J", 32, Color.WHITE)
+	_avatar_lbl.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_avatar_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_avatar_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	avatar.add_child(_avatar_lbl)
 
 	_profile_name_lbl = _lbl("JORINA", 24, Color.WHITE)
 	_profile_name_lbl.position = Vector2(90, 10)

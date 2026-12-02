@@ -159,26 +159,28 @@ func _build_tactical_backdrop() -> void:
 	var sandbag := _mat(Color(0.58, 0.50, 0.36), 0.90, 0.0)
 
 	# Left military supply crates & sandbag stack
-	_add_box(Vector3(-3.3, 0.55, -4.6), Vector3(1.3, 1.1, 1.1), olive).rotation.y = 0.35
-	_add_box(Vector3(-4.1, 0.38, -3.5), Vector3(1.1, 0.76, 0.75), sandbag).rotation.y = 0.55
-	_add_box(Vector3(-3.9, 1.18, -4.7), Vector3(0.75, 0.65, 0.75), steel).rotation.y = -0.2
+	_add_box(Vector3(-3.6, 0.55, -5.2), Vector3(1.3, 1.1, 1.1), olive).rotation.y = 0.35
+	_add_box(Vector3(-4.4, 0.38, -4.1), Vector3(1.1, 0.76, 0.75), sandbag).rotation.y = 0.55
+	_add_box(Vector3(-4.1, 1.18, -5.3), Vector3(0.75, 0.65, 0.75), steel).rotation.y = -0.2
 
 	# Right iconic Free Fire AirDrop Supply Crate (Blue-Red-Gold!)
-	var drop_pos := Vector3(3.3, 0.0, -4.8)
-	_add_box(drop_pos + Vector3(0.0, 0.62, 0.0), Vector3(1.25, 1.24, 1.25), crate_blue).rotation.y = -0.4
-	_add_box(drop_pos + Vector3(0.0, 1.28, 0.0), Vector3(1.32, 0.16, 1.32), crate_red).rotation.y = -0.4
-	_add_box(drop_pos + Vector3(0.0, 0.62, 0.0), Vector3(1.28, 0.14, 1.28), gold).rotation.y = -0.4
+	var drop_pos := Vector3(4.0, 0.0, -5.4)
+	_add_box(drop_pos + Vector3(0.0, 0.62, 0.0), Vector3(1.25, 1.24, 1.25), crate_blue).rotation.y = -0.45
+	_add_box(drop_pos + Vector3(0.0, 1.28, 0.0), Vector3(1.32, 0.16, 1.32), crate_red).rotation.y = -0.45
+	_add_box(drop_pos + Vector3(0.0, 0.62, 0.0), Vector3(1.28, 0.14, 1.28), gold).rotation.y = -0.45
 
 	# Distant hangar frame arches (open sky shows through between pillars!)
-	for x_side in [-6.8, 6.8]:
-		var col := _add_box(Vector3(x_side, 3.0, -7.2), Vector3(0.65, 6.0, 0.65), steel)
+	for x_side in [-7.2, 7.2]:
+		var col := _add_box(Vector3(x_side, 3.0, -8.5), Vector3(0.65, 6.0, 0.65), steel)
 		col.rotation.z = 0.12 if x_side < 0.0 else -0.12
-	_add_box(Vector3(0.0, 5.8, -7.2), Vector3(13.2, 0.48, 0.65), steel)
+	_add_box(Vector3(0.0, 5.8, -8.5), Vector3(14.0, 0.48, 0.65), steel)
 
-	# Subtle radar tower silhouette far back right
-	_add_box(Vector3(5.4, 2.2, -10.5), Vector3(0.45, 4.4, 0.45), steel)
-	var dish := _add_box(Vector3(5.2, 4.5, -10.3), Vector3(1.6, 1.0, 0.25), steel)
-	dish.rotation = Vector3(-0.4, -0.5, 0.0)
+	# Clean radio beacon tower on far right edge
+	var beacon_glow := StandardMaterial3D.new()
+	beacon_glow.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	beacon_glow.albedo_color = Color(1.0, 0.42, 0.15)
+	_add_box(Vector3(6.2, 2.4, -11.5), Vector3(0.28, 4.8, 0.28), steel)
+	_add_box(Vector3(6.2, 4.95, -11.5), Vector3(0.36, 0.28, 0.36), beacon_glow)
 
 
 func _add_box(pos: Vector3, sz: Vector3, mat: StandardMaterial3D) -> MeshInstance3D:
