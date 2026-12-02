@@ -53,6 +53,7 @@ var mobile_aim_active: bool = false
 var mobile_fire_held: bool = false
 var _mobile_jump_queued: bool = false
 var _recoil_anim: float = 0.0
+var _fire_face_timer: float = 0.0
 
 @onready var _camera_controller: CameraController = $CameraController
 @onready var _ground_shapecast: ShapeCast3D = $GroundShapeCast
@@ -127,13 +128,19 @@ func _physics_process(delta: float) -> void:
 
 	_is_on_floor_buffer = is_on_floor()
 	_move_direction = _get_camera_oriented_input()
+	_fire_face_timer = maxf(0.0, _fire_face_timer - delta)
+	if fire_input:
+		_fire_face_timer = 0.65
 
 	# To not orient quickly to the last input, we save a last strong direction,
-	# this also ensures a good normalized value for the rotation basis.
+	# flattened onto XZ so tilted camera never bends or spins the character basis.
 	if _move_direction.length() > 0.2:
 		_last_strong_direction = _move_direction.normalized()
-	if is_aiming:
-		_last_strong_direction = (_camera_controller.global_transform.basis * Vector3.MODEL_FRONT).normalized()
+	if is_aiming or _fire_face_timer > 0.0:
+		var cam_fwd := _camera_controller.global_transform.basis * Vector3.MODEL_FRONT
+		cam_fwd.y = 0.0
+		if cam_fwd.length_squared() > 0.001:
+			_last_strong_direction = cam_fwd.normalized()
 
 	_orient_character_to_direction(_last_strong_direction, delta)
 
@@ -208,18 +215,9 @@ func _physics_process(delta: float) -> void:
 
 	if hero_rig != null:
 		var spd_ratio := Vector2(velocity.x, velocity.z).length() / move_speed
-		hero_rig.update_motion(delta, spd_ratio, is_on_floor(), is_aiming, _recoil_anim)
+		hero_rig.update_motion(delta, spd_ratio, is_on_floor(), is_aiming or _fire_face_timer > 0.0, _recoil_anim)
 
-	var position_before := global_position
 	move_and_slide()
-	var position_after := global_position
-
-	# If velocity is not 0 but the difference of positions after move_and_slide is,
-	# character might be stuck somewhere!
-	var delta_position := position_after - position_before
-	var epsilon := 0.001
-	if delta_position.length() < epsilon and velocity.length() > epsilon:
-		global_position += get_wall_normal() * 0.1
 
 
 func _get_camera_oriented_input() -> Vector3:
@@ -235,14 +233,21 @@ func _get_camera_oriented_input() -> Vector3:
 	input.x = -raw_input.x * sqrt(1.0 - raw_input.y * raw_input.y / 2.0)
 	input.z = -raw_input.y * sqrt(1.0 - raw_input.x * raw_input.x / 2.0)
 
+	var mag: float = input.length()
 	input = _camera_controller.global_transform.basis * input
 	input.y = 0.0
+	if input.length_squared() > 0.0001 and mag > 0.0:
+		input = input.normalized() * minf(1.0, mag)
 	return input
 
 
 func _orient_character_to_direction(direction: Vector3, delta: float) -> void:
-	var left_axis := Vector3.UP.cross(direction)
-	var rotation_basis := Basis(left_axis, Vector3.UP, direction).get_rotation_quaternion()
+	var flat_dir := Vector3(direction.x, 0.0, direction.z)
+	if flat_dir.length_squared() < 0.0001:
+		return
+	flat_dir = flat_dir.normalized()
+	var left_axis := Vector3.UP.cross(flat_dir).normalized()
+	var rotation_basis := Basis(left_axis, Vector3.UP, flat_dir).orthonormalized().get_rotation_quaternion()
 	var model_scale := _character_skin.transform.basis.get_scale()
 	_character_skin.transform.basis = Basis(
 		_character_skin.transform.basis.get_rotation_quaternion().slerp(

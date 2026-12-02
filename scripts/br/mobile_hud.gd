@@ -28,11 +28,17 @@ var _ammo_label: Label
 var _medkit_btn: Button
 var _reload_btn: Button
 var _swap_btn: Button
+var _pause_btn: Button
 var _toast_label: Label
 var _hitmarker: Control
 var _scope_overlay: Control
 var _damage_vignette: ColorRect
 var _radar: Control
+
+var _tl_panel: Panel
+var _tc_panel: Panel
+var _tr_vbox: VBoxContainer
+var _bc_panel: Panel
 
 var _touch_layer: Control
 var _touch_toggle_btn: Button
@@ -50,7 +56,8 @@ var _stick_touch_id: int = -1
 var _look_touch_id: int = -1
 var _fire_touch_id: int = -1
 var _stick_center: Vector2 = Vector2.ZERO
-var _stick_radius: float = 78.0
+var _stick_default_rect_pos: Vector2 = Vector2.ZERO
+var _stick_radius: float = 76.0
 var _toast_timer: float = 0.0
 var _hitmarker_timer: float = 0.0
 var _damage_alpha: float = 0.0
@@ -58,7 +65,7 @@ var _damage_alpha: float = 0.0
 var _radar_player_pos := Vector3.ZERO
 var _radar_player_yaw: float = 0.0
 var _radar_zone_center := Vector3.ZERO
-var _radar_zone_radius: float = 55.0
+var _radar_zone_radius: float = 72.0
 var _radar_enemy_positions: Array[Vector3] = []
 
 
@@ -103,28 +110,37 @@ func _input(event: InputEvent) -> void:
 
 
 func _handle_touch_down(idx: int, pos: Vector2) -> void:
-	if _fire_btn.get_global_rect().has_point(pos):
+	if _fire_btn.get_global_rect().grow(18.0).has_point(pos):
 		_fire_touch_id = idx
 		fire_state_changed.emit(true)
-		_fire_btn.modulate = Color(1.0, 0.85, 0.85, 1.0)
+		_fire_btn.modulate = Color(1.0, 0.82, 0.82, 1.0)
 		return
-	if _aim_btn.get_global_rect().has_point(pos):
+	if _aim_btn.get_global_rect().grow(16.0).has_point(pos):
 		aim_toggled.emit()
 		return
-	if _jump_btn.get_global_rect().has_point(pos):
+	if _jump_btn.get_global_rect().grow(16.0).has_point(pos):
 		jump_pressed.emit()
 		return
 
-	# Check top/bottom clickable UI buttons so we don't steal their clicks
-	if _is_over_interactive_button(pos):
+	if _is_over_interactive_hud(pos):
 		return
 
-	var screen_w: float = get_viewport().get_visible_rect().size.x
-	if pos.x < screen_w * 0.44 and _stick_touch_id == -1:
+	var view_rect := get_viewport().get_visible_rect()
+	var screen_w: float = view_rect.size.x
+	var screen_h: float = view_rect.size.y
+
+	if pos.x < screen_w * 0.42 and pos.y > screen_h * 0.28 and _stick_touch_id == -1:
 		_stick_touch_id = idx
-		_stick_center = _stick_base.get_global_rect().get_center()
+		_stick_default_rect_pos = _stick_base.position
+		var half := _stick_base.size * 0.5
+		var clamped := Vector2(
+			clampf(pos.x, half.x + 12.0, screen_w * 0.40 - half.x),
+			clampf(pos.y, screen_h * 0.35 + half.y, screen_h - half.y - 12.0)
+		)
+		_stick_base.global_position = clamped - half
+		_stick_center = clamped
 		_update_stick(pos)
-	elif pos.x >= screen_w * 0.44 and _look_touch_id == -1:
+	elif pos.x >= screen_w * 0.42 and _look_touch_id == -1:
 		_look_touch_id = idx
 
 
@@ -155,25 +171,38 @@ func _update_stick(pos: Vector2) -> void:
 	var knob_center: Vector2 = (_stick_base.size * 0.5) + offset
 	_stick_knob.position = knob_center - (_stick_knob.size * 0.5)
 	var norm: Vector2 = offset / _stick_radius
-	if norm.length() < 0.14:
+	if norm.length() < 0.12:
 		norm = Vector2.ZERO
 	move_vector_changed.emit(norm)
 
 
 func _reset_stick() -> void:
+	_stick_base.anchor_left = 0.0
+	_stick_base.anchor_right = 0.0
+	_stick_base.anchor_top = 1.0
+	_stick_base.anchor_bottom = 1.0
+	_stick_base.offset_left = 48.0
+	_stick_base.offset_right = 224.0
+	_stick_base.offset_top = -236.0
+	_stick_base.offset_bottom = -60.0
 	_stick_knob.position = (_stick_base.size * 0.5) - (_stick_knob.size * 0.5)
 
 
-func _is_over_interactive_button(pos: Vector2) -> bool:
-	var buttons: Array[Control] = [
+func _is_over_interactive_hud(pos: Vector2) -> bool:
+	var areas: Array[Control] = [
+		_tl_panel,
+		_tc_panel,
+		_tr_vbox,
+		_bc_panel,
 		_skin_button,
 		_medkit_btn,
 		_reload_btn,
 		_swap_btn,
 		_touch_toggle_btn,
+		_pause_btn,
 	]
-	for btn in buttons:
-		if btn != null and btn.visible and btn.get_global_rect().has_point(pos):
+	for ctrl in areas:
+		if ctrl != null and ctrl.visible and ctrl.get_global_rect().grow(10.0).has_point(pos):
 			return true
 	return false
 
@@ -253,33 +282,26 @@ func _build_ui() -> void:
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(root)
 
-	# Damage Vignette
 	_damage_vignette = ColorRect.new()
 	_damage_vignette.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_damage_vignette.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_damage_vignette.color = Color(0.85, 0.08, 0.08, 0.0)
 	root.add_child(_damage_vignette)
 
-	# Sniper Scope Overlay
-	_scope_overlay = Control.new()
+	_scope_overlay = ColorRect.new()
 	_scope_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_scope_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_scope_overlay.color = Color(0.0, 0.0, 0.0, 0.35)
 	_scope_overlay.visible = false
 	root.add_child(_scope_overlay)
-	var scope_bg := ColorRect.new()
-	scope_bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	scope_bg.color = Color(0.0, 0.0, 0.0, 0.35)
-	scope_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_scope_overlay.add_child(scope_bg)
 
-	# Crosshair + Hitmarker
 	var crosshair := Control.new()
 	crosshair.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
 	crosshair.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(crosshair)
 	for pos_offset in [Vector2(-14, -1), Vector2(6, -1), Vector2(-1, -14), Vector2(-1, 6)]:
 		var tick := ColorRect.new()
-		tick.color = Color(1, 1, 1, 0.9)
+		tick.color = Color(1, 1, 1, 0.92)
 		tick.position = pos_offset
 		tick.size = Vector2(8, 2) if absf(pos_offset.x) > 4.0 else Vector2(2, 8)
 		tick.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -298,9 +320,8 @@ func _build_ui() -> void:
 		mark.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		_hitmarker.add_child(mark)
 
-	# Top-left Panel: Alive + Kills + HP/Armor + Skin Button
-	var tl_panel := _make_panel(Vector2(24, 20), Vector2(360, 174))
-	root.add_child(tl_panel)
+	_tl_panel = _make_panel(Vector2(24, 20), Vector2(360, 174))
+	root.add_child(_tl_panel)
 	var tl_vbox := VBoxContainer.new()
 	tl_vbox.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	tl_vbox.add_theme_constant_override("separation", 6)
@@ -310,7 +331,7 @@ func _build_ui() -> void:
 	margin.add_theme_constant_override("margin_right", 14)
 	margin.add_theme_constant_override("margin_top", 10)
 	margin.add_theme_constant_override("margin_bottom", 10)
-	tl_panel.add_child(margin)
+	_tl_panel.add_child(margin)
 	margin.add_child(tl_vbox)
 
 	var top_row := HBoxContainer.new()
@@ -353,18 +374,17 @@ func _build_ui() -> void:
 	_skin_button.pressed.connect(func() -> void: cycle_skin_pressed.emit())
 	tl_vbox.add_child(_skin_button)
 
-	# Top-center Zone Status
-	var tc_panel := _make_panel(Vector2(0, 20), Vector2(430, 52))
-	tc_panel.anchor_left = 0.5
-	tc_panel.anchor_right = 0.5
-	tc_panel.offset_left = -215
-	tc_panel.offset_right = 215
-	root.add_child(tc_panel)
-	_zone_label = _make_label("ZONE 1/4 · HOLD 0:22", 21, Color(0.74, 0.9, 1.0))
+	_tc_panel = _make_panel(Vector2(0, 20), Vector2(430, 52))
+	_tc_panel.anchor_left = 0.5
+	_tc_panel.anchor_right = 0.5
+	_tc_panel.offset_left = -215
+	_tc_panel.offset_right = 215
+	root.add_child(_tc_panel)
+	_zone_label = _make_label("ZONE 1/4 · HOLD 0:24", 21, Color(0.74, 0.9, 1.0))
 	_zone_label.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_zone_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_zone_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	tc_panel.add_child(_zone_label)
+	_tc_panel.add_child(_zone_label)
 
 	_zone_warn_label = _make_label("OUTSIDE SAFE ZONE — MOVE IN!", 22, Color(1.0, 0.3, 0.25))
 	_zone_warn_label.anchor_left = 0.5
@@ -388,27 +408,26 @@ func _build_ui() -> void:
 	_toast_label.visible = false
 	root.add_child(_toast_label)
 
-	# Top-right: Radar + Pause + Touch Toggle
-	var tr_vbox := VBoxContainer.new()
-	tr_vbox.anchor_left = 1.0
-	tr_vbox.anchor_right = 1.0
-	tr_vbox.offset_left = -200
-	tr_vbox.offset_right = -24
-	tr_vbox.offset_top = 20
-	tr_vbox.offset_bottom = 270
-	tr_vbox.add_theme_constant_override("separation", 8)
-	root.add_child(tr_vbox)
+	_tr_vbox = VBoxContainer.new()
+	_tr_vbox.anchor_left = 1.0
+	_tr_vbox.anchor_right = 1.0
+	_tr_vbox.offset_left = -200
+	_tr_vbox.offset_right = -24
+	_tr_vbox.offset_top = 20
+	_tr_vbox.offset_bottom = 270
+	_tr_vbox.add_theme_constant_override("separation", 8)
+	root.add_child(_tr_vbox)
 
 	var radar_panel := _make_panel(Vector2.ZERO, Vector2(170, 170))
 	radar_panel.custom_minimum_size = Vector2(170, 170)
-	tr_vbox.add_child(radar_panel)
+	_tr_vbox.add_child(radar_panel)
 	_radar = _RadarView.new(self)
 	_radar.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	radar_panel.add_child(_radar)
 
 	var tr_btns := HBoxContainer.new()
 	tr_btns.add_theme_constant_override("separation", 8)
-	tr_vbox.add_child(tr_btns)
+	_tr_vbox.add_child(tr_btns)
 
 	_touch_toggle_btn = Button.new()
 	_touch_toggle_btn.text = "Touch: ON"
@@ -416,29 +435,28 @@ func _build_ui() -> void:
 	_touch_toggle_btn.pressed.connect(_toggle_touch)
 	tr_btns.add_child(_touch_toggle_btn)
 
-	var pause_btn := Button.new()
-	pause_btn.text = "II"
-	pause_btn.custom_minimum_size = Vector2(56, 38)
-	pause_btn.pressed.connect(func() -> void: pause_pressed.emit())
-	tr_btns.add_child(pause_btn)
+	_pause_btn = Button.new()
+	_pause_btn.text = "II"
+	_pause_btn.custom_minimum_size = Vector2(56, 38)
+	_pause_btn.pressed.connect(func() -> void: pause_pressed.emit())
+	tr_btns.add_child(_pause_btn)
 
-	# Bottom-center Weapon Bar
-	var bc_panel := _make_panel(Vector2.ZERO, Vector2(460, 96))
-	bc_panel.anchor_left = 0.5
-	bc_panel.anchor_right = 0.5
-	bc_panel.anchor_top = 1.0
-	bc_panel.anchor_bottom = 1.0
-	bc_panel.offset_left = -230
-	bc_panel.offset_right = 230
-	bc_panel.offset_top = -114
-	bc_panel.offset_bottom = -18
-	root.add_child(bc_panel)
+	_bc_panel = _make_panel(Vector2.ZERO, Vector2(460, 96))
+	_bc_panel.anchor_left = 0.5
+	_bc_panel.anchor_right = 0.5
+	_bc_panel.anchor_top = 1.0
+	_bc_panel.anchor_bottom = 1.0
+	_bc_panel.offset_left = -230
+	_bc_panel.offset_right = 230
+	_bc_panel.offset_top = -114
+	_bc_panel.offset_bottom = -18
+	root.add_child(_bc_panel)
 
 	var bc_hbox := HBoxContainer.new()
 	bc_hbox.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	bc_hbox.alignment = BoxContainer.ALIGNMENT_CENTER
 	bc_hbox.add_theme_constant_override("separation", 14)
-	bc_panel.add_child(bc_hbox)
+	_bc_panel.add_child(bc_hbox)
 
 	var gun_info := VBoxContainer.new()
 	gun_info.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -466,19 +484,12 @@ func _build_ui() -> void:
 	_medkit_btn.pressed.connect(func() -> void: heal_pressed.emit())
 	bc_hbox.add_child(_medkit_btn)
 
-	# Touch Layer
 	_touch_layer = Control.new()
 	_touch_layer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_touch_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(_touch_layer)
 
 	_stick_base = _make_circle(Vector2(176, 176), Color(0.08, 0.12, 0.18, 0.48), Color(1, 1, 1, 0.35))
-	_stick_base.anchor_top = 1.0
-	_stick_base.anchor_bottom = 1.0
-	_stick_base.offset_left = 48
-	_stick_base.offset_right = 224
-	_stick_base.offset_top = -236
-	_stick_base.offset_bottom = -60
 	_touch_layer.add_child(_stick_base)
 
 	_stick_knob = _make_circle(Vector2(76, 76), Color(1, 1, 1, 0.45), Color(1, 1, 1, 0.7))
@@ -492,7 +503,6 @@ func _build_ui() -> void:
 	_touch_layer.add_child(_aim_btn)
 	_touch_layer.add_child(_jump_btn)
 
-	# End of match overlay
 	_end_overlay = ColorRect.new()
 	_end_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_end_overlay.color = Color(0.03, 0.05, 0.08, 0.78)
@@ -587,7 +597,7 @@ class _RadarView extends Control:
 
 	func _draw() -> void:
 		var center: Vector2 = size * 0.5
-		var map_scale: float = (minf(size.x, size.y) * 0.45) / 65.0
+		var map_scale: float = (minf(size.x, size.y) * 0.45) / 85.0
 		var z_offset := Vector2(
 			_hud._radar_zone_center.x - _hud._radar_player_pos.x,
 			_hud._radar_zone_center.z - _hud._radar_player_pos.z

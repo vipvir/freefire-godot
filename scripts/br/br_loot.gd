@@ -3,7 +3,7 @@ extends Area3D
 
 signal collected(pickup: BrLootPickup, kind: String, item_id: String, amount: int)
 
-@export var kind: String = "medkit" # "gun", "medkit", "armor"
+@export var kind: String = "medkit"
 @export var item_id: String = "medkit"
 @export var amount: int = 1
 
@@ -11,11 +11,11 @@ var _visual_root: Node3D = null
 var _time: float = 0.0
 
 
-func setup(p_kind: String, p_item_id: String, p_amount: int, gun_model_path: String = "") -> void:
+func setup(p_kind: String, p_item_id: String, p_amount: int, _unused_path: String = "") -> void:
 	kind = p_kind
 	item_id = p_item_id
 	amount = p_amount
-	_build_visual(gun_model_path)
+	_build_visual()
 
 
 func _ready() -> void:
@@ -23,7 +23,7 @@ func _ready() -> void:
 	collision_mask = 1 | 8
 	var col := CollisionShape3D.new()
 	var sphere := SphereShape3D.new()
-	sphere.radius = 1.35
+	sphere.radius = 1.45
 	col.shape = sphere
 	col.position.y = 0.65
 	add_child(col)
@@ -33,8 +33,8 @@ func _ready() -> void:
 func _process(delta: float) -> void:
 	_time += delta
 	if _visual_root != null:
-		_visual_root.rotation.y += delta * 1.8
-		_visual_root.position.y = 0.55 + sin(_time * 2.8) * 0.14
+		_visual_root.rotation.y += delta * 1.6
+		_visual_root.position.y = 0.55 + sin(_time * 2.8) * 0.12
 
 
 func _on_body_entered(body: Node3D) -> void:
@@ -43,7 +43,7 @@ func _on_body_entered(body: Node3D) -> void:
 		queue_free()
 
 
-func _build_visual(gun_model_path: String) -> void:
+func _build_visual() -> void:
 	var ring_mesh := CylinderMesh.new()
 	ring_mesh.top_radius = 0.72
 	ring_mesh.bottom_radius = 0.80
@@ -68,14 +68,10 @@ func _build_visual(gun_model_path: String) -> void:
 	_visual_root.position.y = 0.55
 	add_child(_visual_root)
 
-	if kind == "gun" and not gun_model_path.is_empty() and ResourceLoader.exists(gun_model_path):
-		var packed: Resource = load(gun_model_path)
-		if packed is PackedScene:
-			var gun_node: Node = (packed as PackedScene).instantiate()
-			if gun_node is Node3D:
-				_visual_root.add_child(gun_node)
-				_fit_size(gun_node as Node3D, 0.95)
-				return
+	if kind == "gun":
+		var gun_node: Node3D = HumanoidPoser.build_normalized_gun(item_id)
+		_visual_root.add_child(gun_node)
+		return
 
 	var box_mesh := BoxMesh.new()
 	box_mesh.size = Vector3(0.48, 0.32, 0.48)
@@ -87,17 +83,3 @@ func _build_visual(gun_model_path: String) -> void:
 	crate_mat.emission = crate_mat.albedo_color * 0.45
 	crate.material_override = crate_mat
 	_visual_root.add_child(crate)
-
-
-func _fit_size(node: Node3D, target: float) -> void:
-	var stack: Array[Node] = [node]
-	var max_dim: float = 0.0
-	while not stack.is_empty():
-		var cur: Node = stack.pop_back()
-		if cur is MeshInstance3D and (cur as MeshInstance3D).mesh != null:
-			var s: Vector3 = (cur as MeshInstance3D).mesh.get_aabb().size
-			max_dim = maxf(max_dim, maxf(s.x, maxf(s.y, s.z)))
-		for c in cur.get_children():
-			stack.append(c)
-	if max_dim > 0.01:
-		node.scale = Vector3.ONE * (target / max_dim)

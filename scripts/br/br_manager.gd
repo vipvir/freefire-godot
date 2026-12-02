@@ -1,21 +1,21 @@
 class_name BattleRoyaleManager
 extends Node
 
-const ZONE_CENTER := Vector3(-6.0, 0.0, 8.0)
+const ZONE_CENTER := Vector3.ZERO
 const ZONE_STAGES := [
-	{"wait": 24.0, "shrink": 15.0, "radius": 52.0, "dps": 2.5},
-	{"wait": 20.0, "shrink": 14.0, "radius": 34.0, "dps": 5.0},
-	{"wait": 16.0, "shrink": 12.0, "radius": 20.0, "dps": 8.0},
-	{"wait": 12.0, "shrink": 10.0, "radius": 9.0, "dps": 12.0},
+	{"wait": 24.0, "shrink": 15.0, "radius": 72.0, "dps": 2.5},
+	{"wait": 20.0, "shrink": 14.0, "radius": 44.0, "dps": 5.0},
+	{"wait": 16.0, "shrink": 12.0, "radius": 24.0, "dps": 8.0},
+	{"wait": 12.0, "shrink": 10.0, "radius": 10.0, "dps": 12.0},
 ]
 
 const WEAPONS := {
-	"ak47": {"name": "AK47", "damage": 34.0, "rate": 0.14, "mag": 30, "reserve": 120, "pellets": 1, "spread": 0.018, "range": 85.0, "ads_fov": 42.0, "scope": false},
-	"ump": {"name": "UMP", "damage": 22.0, "rate": 0.095, "mag": 30, "reserve": 150, "pellets": 1, "spread": 0.025, "range": 62.0, "ads_fov": 43.0, "scope": false},
-	"groza": {"name": "GROZA", "damage": 35.0, "rate": 0.115, "mag": 30, "reserve": 120, "pellets": 1, "spread": 0.014, "range": 92.0, "ads_fov": 41.0, "scope": false},
-	"m1887": {"name": "M1887", "damage": 18.0, "rate": 0.55, "mag": 2, "reserve": 24, "pellets": 6, "spread": 0.075, "range": 24.0, "ads_fov": 45.0, "scope": false},
-	"kar98k": {"name": "KAR98K", "damage": 96.0, "rate": 0.95, "mag": 5, "reserve": 25, "pellets": 1, "spread": 0.002, "range": 145.0, "ads_fov": 22.0, "scope": true},
-	"deagle": {"name": "DEAGLE", "damage": 48.0, "rate": 0.34, "mag": 7, "reserve": 49, "pellets": 1, "spread": 0.012, "range": 55.0, "ads_fov": 44.0, "scope": false},
+	"ak47": {"name": "AK47", "damage": 34.0, "rate": 0.14, "mag": 30, "reserve": 120, "pellets": 1, "spread": 0.015, "range": 95.0, "ads_fov": 44.0, "scope": false},
+	"ump": {"name": "UMP", "damage": 22.0, "rate": 0.095, "mag": 30, "reserve": 150, "pellets": 1, "spread": 0.022, "range": 68.0, "ads_fov": 46.0, "scope": false},
+	"groza": {"name": "GROZA", "damage": 35.0, "rate": 0.115, "mag": 30, "reserve": 120, "pellets": 1, "spread": 0.012, "range": 100.0, "ads_fov": 44.0, "scope": false},
+	"m1887": {"name": "M1887", "damage": 18.0, "rate": 0.55, "mag": 2, "reserve": 24, "pellets": 6, "spread": 0.070, "range": 28.0, "ads_fov": 48.0, "scope": false},
+	"kar98k": {"name": "KAR98K", "damage": 96.0, "rate": 0.95, "mag": 5, "reserve": 25, "pellets": 1, "spread": 0.002, "range": 150.0, "ads_fov": 22.0, "scope": true},
+	"deagle": {"name": "DEAGLE", "damage": 48.0, "rate": 0.34, "mag": 7, "reserve": 49, "pellets": 1, "spread": 0.010, "range": 60.0, "ads_fov": 48.0, "scope": false},
 }
 const WEAPON_ORDER := ["ak47", "ump", "groza", "m1887", "kar98k", "deagle"]
 
@@ -39,13 +39,12 @@ var _is_aiming: bool = false
 var _zone_stage: int = 0
 var _zone_timer: float = 24.0
 var _zone_shrinking: bool = false
-var _zone_radius: float = 52.0
-var _zone_start_radius: float = 52.0
-var _zone_target_radius: float = 34.0
+var _zone_radius: float = 72.0
+var _zone_start_radius: float = 72.0
+var _zone_target_radius: float = 44.0
 var _zone_dps_tick: float = 0.0
 
 var _raiders: Array[BrRaider] = []
-var _total_starting_enemies: int = 0
 
 
 func _ready() -> void:
@@ -145,7 +144,8 @@ func try_fire_weapon() -> bool:
 	var dmg: float = float(cfg["damage"])
 	var space: PhysicsDirectSpaceState3D = _player.get_world_3d().direct_space_state
 
-	var muzzle: Vector3 = _player.global_position + Vector3(0.0, 1.38, 0.0) + (-cam.global_transform.basis.z * 0.55)
+	var flat_fwd := Vector3(forward.x, 0.0, forward.z).normalized()
+	var muzzle: Vector3 = _player.global_position + Vector3(0.0, 1.32, 0.0) + flat_fwd * 0.65
 	var any_hit: bool = false
 
 	for i in pellets:
@@ -172,9 +172,6 @@ func try_fire_weapon() -> bool:
 					target.call("take_damage", final_dmg, is_head, dir * 10.0)
 				elif target.has_method("damage"):
 					target.call("damage", hit_pos - target.global_position, dir * 18.0)
-					if not (target in _raiders):
-						kills += 1
-						_hud.show_toast("Bot eliminated!")
 
 		spawn_tracer(muzzle, hit_pos, Color(1.0, 0.88, 0.35))
 
@@ -272,7 +269,7 @@ func _connect_hud() -> void:
 		if _player != null:
 			var cam_ctrl := _player.get_node_or_null("CameraController") as CameraController
 			if cam_ctrl != null:
-				cam_ctrl.add_look_input(-delta_px.x * 0.0045, delta_px.y * 0.0035)
+				cam_ctrl.add_look_input(-delta_px.x * 0.0022, delta_px.y * 0.0018)
 	)
 	_hud.reload_pressed.connect(reload_weapon)
 	_hud.swap_weapon_pressed.connect(swap_weapon)
@@ -297,8 +294,8 @@ func _create_zone_wall() -> void:
 	var cyl := CylinderMesh.new()
 	cyl.top_radius = 1.0
 	cyl.bottom_radius = 1.0
-	cyl.height = 42.0
-	cyl.radial_segments = 48
+	cyl.height = 48.0
+	cyl.radial_segments = 56
 	cyl.rings = 1
 	cyl.cap_top = false
 	cyl.cap_bottom = false
@@ -308,7 +305,7 @@ func _create_zone_wall() -> void:
 	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	mat.albedo_color = Color(0.18, 0.72, 1.0, 0.22)
+	mat.albedo_color = Color(0.18, 0.72, 1.0, 0.20)
 	_zone_wall.material_override = mat
 	get_parent().add_child(_zone_wall)
 	_zone_wall.global_position = Vector3(ZONE_CENTER.x, 12.0, ZONE_CENTER.z)
@@ -323,7 +320,7 @@ func _update_zone(delta: float) -> void:
 			_zone_shrinking = true
 			_zone_timer = float(cfg["shrink"])
 			_zone_start_radius = _zone_radius
-			_zone_target_radius = float(cfg["radius"]) * 0.65 if _zone_stage < ZONE_STAGES.size() - 1 else 6.0
+			_zone_target_radius = float(cfg["radius"]) * 0.65 if _zone_stage < ZONE_STAGES.size() - 1 else 8.0
 			_hud.show_toast("Safe Zone is shrinking!")
 	else:
 		var total_shrink: float = maxf(1.0, float(cfg["shrink"]))
@@ -359,103 +356,50 @@ func _update_zone(delta: float) -> void:
 
 
 func _populate_island() -> void:
-	_clear_spawn_clutter()
+	BermudaArena.build_arena(get_parent())
 
-	# Place player cleanly in the open central clearing facing open terrain
 	if _player != null:
-		var spawn_x: float = -4.0
-		var spawn_z: float = 2.0
-		var spawn_y: float = _raycast_ground(spawn_x, spawn_z)
-		_player.global_position = Vector3(spawn_x, maxf(1.2, spawn_y + 0.25), spawn_z)
+		_player.global_position = Vector3(0.0, 0.3, -36.0)
 		_player.velocity = Vector3.ZERO
 
-	# Spawn 7 Free Fire Raiders grounded via terrain raycasts around the arena (away from spawn)
+	# Spawn 7 Free Fire Raiders across the Bermuda compounds & crossroads
 	var raider_spots := [
+		Vector2(-15.0, -8.0),
+		Vector2(16.0, -10.0),
 		Vector2(-24.0, 14.0),
-		Vector2(14.0, 16.0),
-		Vector2(12.0, -8.0),
-		Vector2(-22.0, -6.0),
-		Vector2(-6.0, 30.0),
-		Vector2(-32.0, 4.0),
-		Vector2(16.0, 28.0),
+		Vector2(20.0, 16.0),
+		Vector2(0.0, 26.0),
+		Vector2(-32.0, -24.0),
+		Vector2(30.0, -26.0),
 	]
 	for i in raider_spots.size():
 		var pt: Vector2 = raider_spots[i]
-		var ground_y: float = _raycast_ground(pt.x, pt.y)
 		var raider := BrRaider.new()
 		raider.setup(self, _player, i)
 		raider.zone_center = ZONE_CENTER
 		raider.zone_radius = _zone_radius
 		get_parent().add_child(raider)
-		raider.global_position = Vector3(pt.x, ground_y + 0.15, pt.y)
+		raider.global_position = Vector3(pt.x, 0.2, pt.y)
 		raider.eliminated.connect(_on_raider_eliminated)
 		_raiders.append(raider)
 
-	_total_starting_enemies = _raiders.size()
-
-	# Spawn grounded Free Fire vehicles, palms & bonfire landmarks
-	var props := [
-		{"path": "res://assets/models/env/car_sports.glb", "pos": Vector2(-12.0, 6.0), "size": 4.2, "rot": 0.4},
-		{"path": "res://assets/models/env/car_suv.glb", "pos": Vector2(14.0, -14.0), "size": 4.5, "rot": 1.8},
-		{"path": "res://assets/models/env/bonfire.glb", "pos": Vector2(-4.0, -12.0), "size": 1.6, "rot": 0.0},
-		{"path": "res://assets/models/env/palm1.glb", "pos": Vector2(-18.0, 18.0), "size": 5.5, "rot": 0.7},
-		{"path": "res://assets/models/env/palm1.glb", "pos": Vector2(22.0, 16.0), "size": 5.8, "rot": 2.1},
-	]
-	for p in props:
-		_spawn_env_prop(str(p["path"]), p["pos"] as Vector2, float(p["size"]), float(p["rot"]))
-
-	# Spawn Ground Loot Pickups (guns, medkits, armor) near clearing
+	# Ground loot pickups placed cleanly near player spawn & road compounds
 	var loot_table := [
-		{"kind": "gun", "id": "groza", "amt": 30, "pos": Vector2(-8.0, 7.0)},
-		{"kind": "gun", "id": "kar98k", "amt": 10, "pos": Vector2(4.0, 8.0)},
-		{"kind": "gun", "id": "m1887", "amt": 8, "pos": Vector2(-12.0, -2.0)},
-		{"kind": "medkit", "id": "medkit", "amt": 1, "pos": Vector2(2.0, 14.0)},
-		{"kind": "armor", "id": "armor", "amt": 45, "pos": Vector2(-10.0, 16.0)},
-		{"kind": "medkit", "id": "medkit", "amt": 1, "pos": Vector2(12.0, 6.0)},
-		{"kind": "armor", "id": "armor", "amt": 45, "pos": Vector2(-18.0, 8.0)},
+		{"kind": "gun", "id": "groza", "amt": 30, "pos": Vector2(-3.0, -24.0)},
+		{"kind": "gun", "id": "kar98k", "amt": 10, "pos": Vector2(3.5, -20.0)},
+		{"kind": "gun", "id": "m1887", "amt": 8, "pos": Vector2(-6.0, -10.0)},
+		{"kind": "medkit", "id": "medkit", "amt": 1, "pos": Vector2(3.0, -6.0)},
+		{"kind": "armor", "id": "armor", "amt": 45, "pos": Vector2(-10.0, 4.0)},
+		{"kind": "medkit", "id": "medkit", "amt": 1, "pos": Vector2(8.0, 12.0)},
+		{"kind": "armor", "id": "armor", "amt": 45, "pos": Vector2(2.0, 20.0)},
 	]
 	for l in loot_table:
 		var pos2: Vector2 = l["pos"] as Vector2
-		var gy: float = _raycast_ground(pos2.x, pos2.y)
 		var pickup := BrLootPickup.new()
-		var gun_path: String = str(HeroRig.GUN_PATHS.get(l["id"], ""))
-		pickup.setup(str(l["kind"]), str(l["id"]), int(l["amt"]), gun_path)
+		pickup.setup(str(l["kind"]), str(l["id"]), int(l["amt"]))
 		get_parent().add_child(pickup)
-		pickup.global_position = Vector3(pos2.x, gy + 0.05, pos2.y)
+		pickup.global_position = Vector3(pos2.x, 0.05, pos2.y)
 		pickup.collected.connect(_on_loot_collected)
-
-
-func _clear_spawn_clutter() -> void:
-	var root_scene := get_parent()
-	var terrain := root_scene.get_node_or_null("NavigationRegion3D/terrain")
-	if terrain != null:
-		for child in terrain.get_children():
-			if "large_trunk" in child.name:
-				child.queue_free()
-
-	var foes := root_scene.get_node_or_null("Foes")
-	if foes != null:
-		foes.queue_free()
-
-	var clutter_groups := [
-		"NavigationRegion3D/Trees",
-		"Bushes",
-		"Boxes",
-	]
-	var center := Vector3(-4.0, 0.0, 2.0)
-	for path in clutter_groups:
-		var folder := root_scene.get_node_or_null(path)
-		if folder == null:
-			continue
-		var idx: int = 0
-		for item in folder.get_children():
-			idx += 1
-			if item is Node3D:
-				var pos := (item as Node3D).global_position
-				var flat_dist := Vector2(pos.x - center.x, pos.z - center.z).length()
-				# Clear all obstacles within 16m of player spawn and thin out trees for open sightlines
-				if flat_dist < 16.0 or (idx % 3 != 0 and path.ends_with("Trees")):
-					item.queue_free()
 
 
 func _on_loot_collected(_pickup: BrLootPickup, kind: String, item_id: String, amount: int) -> void:
@@ -481,15 +425,13 @@ func _on_raider_eliminated(raider: BrRaider) -> void:
 	kills += 1
 	_hud.show_toast("Eliminated Raider! (%d kills)" % kills)
 
-	# Drop a medkit crate where raider fell
 	var drop := BrLootPickup.new()
 	drop.setup("medkit", "medkit", 1)
 	get_parent().add_child(drop)
-	drop.global_position = raider.global_position + Vector3(0.0, 0.1, 0.0)
+	drop.global_position = raider.global_position + Vector3(0.0, 0.05, 0.0)
 	drop.collected.connect(_on_loot_collected)
 
-	var alive_enemies: int = _count_alive_raiders()
-	if alive_enemies == 0:
+	if _count_alive_raiders() == 0:
 		_finish_match(true)
 
 
@@ -527,49 +469,3 @@ func _sync_hud() -> void:
 			if is_instance_valid(r) and not r.is_dead:
 				enemy_pts.append(r.global_position)
 		_hud.update_radar(_player.global_position, _player.rotation.y, ZONE_CENTER, _zone_radius, enemy_pts)
-
-
-func _raycast_ground(x: float, z: float) -> float:
-	if _player == null:
-		return 1.0
-	var space: PhysicsDirectSpaceState3D = _player.get_world_3d().direct_space_state
-	var query := PhysicsRayQueryParameters3D.create(Vector3(x, 45.0, z), Vector3(x, -10.0, z))
-	query.collision_mask = 2 # Level layer
-	var res: Dictionary = space.intersect_ray(query)
-	if not res.is_empty():
-		var hit_p: Vector3 = res["position"] as Vector3
-		return hit_p.y
-	return 0.6
-
-
-func _spawn_env_prop(path: String, pos: Vector2, target_dim: float, rot_y: float) -> void:
-	if not ResourceLoader.exists(path):
-		return
-	var packed: Resource = load(path)
-	if not (packed is PackedScene):
-		return
-	var inst: Node = (packed as PackedScene).instantiate()
-	if not (inst is Node3D):
-		inst.queue_free()
-		return
-	var node := inst as Node3D
-	get_parent().add_child(node)
-	var gy: float = _raycast_ground(pos.x, pos.y)
-
-	var stack: Array[Node] = [node]
-	var min_y: float = 9999.0
-	var max_dim: float = 0.0
-	while not stack.is_empty():
-		var cur: Node = stack.pop_back()
-		if cur is MeshInstance3D and (cur as MeshInstance3D).mesh != null:
-			var b: AABB = (cur as MeshInstance3D).mesh.get_aabb()
-			min_y = minf(min_y, b.position.y)
-			max_dim = maxf(max_dim, maxf(b.size.x, maxf(b.size.y, b.size.z)))
-		for c in cur.get_children():
-			stack.append(c)
-
-	var s: float = target_dim / maxf(0.1, max_dim)
-	node.scale = Vector3.ONE * s
-	node.rotation.y = rot_y
-	var y_off: float = (-min_y * s) if min_y < 9000.0 else 0.0
-	node.global_position = Vector3(pos.x, gy + y_off, pos.y)
