@@ -1,0 +1,42 @@
+name: Build Android APK
+
+on:
+  push:
+    branches: [ "main", "master" ]
+  workflow_dispatch:
+
+jobs:
+  build-android-apk:
+    name: Export FreeFire Godot APK (arm64)
+    runs-on: ubuntu-latest
+    container:
+      image: barichello/godot-ci:4.7.2
+
+    steps:
+      - name: Checkout project
+        uses: actions/checkout@v4
+
+      - name: Link Godot export templates & config
+        run: |
+          mkdir -p ~/.local/share/godot/ ~/.config/
+          if [ -d /root/.local/share/godot/export_templates ] && [ ! -e ~/.local/share/godot/export_templates ]; then
+            ln -s /root/.local/share/godot/export_templates ~/.local/share/godot/export_templates
+          fi
+          if [ -d /root/.config/godot ] && [ ! -e ~/.config/godot ]; then
+            ln -s /root/.config/godot ~/.config/godot
+          fi
+          mkdir -p builds/android
+
+      - name: Import project resources headless
+        run: |
+          godot --headless --import || true
+
+      - name: Export Android Debug APK
+        run: |
+          godot --headless --verbose --export-debug "Android" builds/android/freefire-godot.apk
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: freefire-godot-android-apk
+          path: builds/android/freefire-godot.apk

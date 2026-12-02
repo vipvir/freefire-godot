@@ -1,0 +1,6 @@
+# Godot 4+ ignores & builds
+.godot/
+*.tmp
+builds/
+android/build/
+export_credentials.cfg
