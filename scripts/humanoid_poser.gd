@@ -293,7 +293,7 @@ static func cache_bones(skel: Skeleton3D) -> Dictionary:
 	return result
 
 
-static func aim_bone_world(skel: Skeleton3D, bone_idx: int, child_idx: int, desired_world_dir: Vector3, do_sync: bool = false) -> void:
+static func aim_bone_world(skel: Skeleton3D, bone_idx: int, child_idx: int, desired_world_dir: Vector3, do_sync: bool = false, blend: float = 1.0) -> void:
 	if skel == null or bone_idx < 0 or child_idx < 0:
 		return
 	if desired_world_dir.length_squared() < 1e-6:
@@ -333,7 +333,11 @@ static func aim_bone_world(skel: Skeleton3D, bone_idx: int, child_idx: int, desi
 	else:
 		local_basis = new_g_basis
 
-	skel.set_bone_pose_rotation(bone_idx, local_basis.orthonormalized().get_rotation_quaternion())
+	var target_q: Quaternion = local_basis.orthonormalized().get_rotation_quaternion()
+	if blend < 0.999:
+		var cur_q: Quaternion = skel.get_bone_pose_rotation(bone_idx).normalized()
+		target_q = cur_q.slerp(target_q, clampf(blend, 0.05, 1.0))
+	skel.set_bone_pose_rotation(bone_idx, target_q)
 
 
 static func pose_lobby_hero(
@@ -567,41 +571,45 @@ static func pose_combat_character(
 				aim_bone_world(skel, l_fore, l_hand, (char_left * 0.55 + fwd * 0.65 + Vector3.UP * 0.40).normalized())
 		return
 
-	# Grounded / Jumping Combat Animation (Batched skeleton syncs: 3 total instead of 13!)
-	var run_blend: float = clampf(move_speed / 4.8, 0.0, 1.0)
-	var stride: float = sin(phase_time * 7.8) * run_blend
-	var bounce: float = absf(sin(phase_time * 7.8)) * 0.038 * run_blend
+	# Grounded / Jumping Combat Animation (Fluid athletic human stride + slerp blending)
+	var run_blend: float = clampf(move_speed / 4.6, 0.0, 1.0)
+	var stride: float = sin(phase_time * 8.2) * run_blend
+	var bounce: float = absf(sin(phase_time * 8.2)) * 0.048 * run_blend
+	rig_node.position.y = bounce
 
 	if spine >= 0 and spine2 >= 0:
-		var lean_f: float = 0.04 + 0.16 * run_blend
-		aim_bone_world(skel, spine, spine2, (Vector3.UP + fwd * lean_f + char_left * (stride * 0.05)).normalized(), false)
+		var lean_f: float = 0.05 + 0.19 * run_blend
+		aim_bone_world(skel, spine, spine2, (Vector3.UP + fwd * lean_f + char_left * (stride * 0.08)).normalized(), false, 0.55)
 	if head >= 0:
 		var rest_h: Quaternion = skel.get_bone_rest(head).basis.get_rotation_quaternion()
-		skel.set_bone_pose_rotation(head, rest_h * Quaternion(Vector3.RIGHT, clampf(-aim_pitch * 0.45, -0.35, 0.35)))
+		var cur_hq: Quaternion = skel.get_bone_pose_rotation(head).normalized()
+		var targ_hq: Quaternion = rest_h * Quaternion(Vector3.RIGHT, clampf(-aim_pitch * 0.52, -0.45, 0.45))
+		skel.set_bone_pose_rotation(head, cur_hq.slerp(targ_hq, 0.55))
 
 	if not is_grounded:
 		if l_thigh >= 0 and l_shin >= 0:
-			aim_bone_world(skel, l_thigh, l_shin, (Vector3.DOWN * 0.55 + fwd * 0.72 + char_left * 0.10).normalized(), false)
+			aim_bone_world(skel, l_thigh, l_shin, (Vector3.DOWN * 0.55 + fwd * 0.72 + char_left * 0.10).normalized(), false, 0.45)
 		if r_thigh >= 0 and r_shin >= 0:
-			aim_bone_world(skel, r_thigh, r_shin, (Vector3.DOWN * 0.75 + fwd * 0.45 + char_right * 0.10).normalized(), false)
+			aim_bone_world(skel, r_thigh, r_shin, (Vector3.DOWN * 0.75 + fwd * 0.45 + char_right * 0.10).normalized(), false, 0.45)
 	else:
-		var l_fwd_amt: float = 0.08 + stride * 0.62
-		var r_fwd_amt: float = -0.06 - stride * 0.62
+		var l_fwd_amt: float = 0.06 + stride * 0.74
+		var r_fwd_amt: float = -0.04 - stride * 0.74
 		if l_thigh >= 0 and l_shin >= 0:
-			aim_bone_world(skel, l_thigh, l_shin, (Vector3.DOWN + fwd * l_fwd_amt + char_left * 0.09).normalized(), false)
+			aim_bone_world(skel, l_thigh, l_shin, (Vector3.DOWN + fwd * l_fwd_amt + char_left * 0.09).normalized(), false, 0.55)
 		if r_thigh >= 0 and r_shin >= 0:
-			aim_bone_world(skel, r_thigh, r_shin, (Vector3.DOWN + fwd * r_fwd_amt + char_right * 0.09).normalized(), false)
+			aim_bone_world(skel, r_thigh, r_shin, (Vector3.DOWN + fwd * r_fwd_amt + char_right * 0.09).normalized(), false, 0.55)
 
 	skel.force_update_all_bone_transforms()
 
 	if not is_grounded:
-		if l_shin >= 0 and l_foot >= 0: aim_bone_world(skel, l_shin, l_foot, (Vector3.DOWN * 0.85 - fwd * 0.42).normalized(), false)
-		if r_shin >= 0 and r_foot >= 0: aim_bone_world(skel, r_shin, r_foot, (Vector3.DOWN * 0.75 - fwd * 0.52).normalized(), false)
+		if l_shin >= 0 and l_foot >= 0: aim_bone_world(skel, l_shin, l_foot, (Vector3.DOWN * 0.85 - fwd * 0.42).normalized(), false, 0.45)
+		if r_shin >= 0 and r_foot >= 0: aim_bone_world(skel, r_shin, r_foot, (Vector3.DOWN * 0.75 - fwd * 0.52).normalized(), false, 0.45)
 	else:
-		var l_knee_back: float = -maxf(0.0, -stride) * 0.55 - 0.08
-		var r_knee_back: float = -maxf(0.0, stride) * 0.55 - 0.08
-		if l_shin >= 0 and l_foot >= 0: aim_bone_world(skel, l_shin, l_foot, (Vector3.DOWN + fwd * l_knee_back + char_left * 0.03).normalized(), false)
-		if r_shin >= 0 and r_foot >= 0: aim_bone_world(skel, r_shin, r_foot, (Vector3.DOWN + fwd * r_knee_back + char_right * 0.03).normalized(), false)
+		# Real athletic sprint knee tuck on swing phase + straighter extension on forward heel-strike
+		var l_knee_back: float = -0.10 - maxf(0.0, -stride) * 0.82 - maxf(0.0, stride) * 0.18
+		var r_knee_back: float = -0.10 - maxf(0.0, stride) * 0.82 - maxf(0.0, -stride) * 0.18
+		if l_shin >= 0 and l_foot >= 0: aim_bone_world(skel, l_shin, l_foot, (Vector3.DOWN + fwd * l_knee_back + char_left * 0.03).normalized(), false, 0.55)
+		if r_shin >= 0 and r_foot >= 0: aim_bone_world(skel, r_shin, r_foot, (Vector3.DOWN + fwd * r_knee_back + char_right * 0.03).normalized(), false, 0.55)
 
 	var spec: Dictionary = ArmoryDB.get_weapon(weapon_id)
 	var fore_dist: float = float(spec.get("fore_dist", 0.25))

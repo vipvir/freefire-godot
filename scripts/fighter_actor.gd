@@ -2,8 +2,8 @@ class_name FighterActor
 extends CharacterBody3D
 
 signal eliminated(victim: FighterActor, killer: FighterActor, weapon_used: String)
-signal shot_fired(shooter: FighterActor, origin: Vector3, hit_pos: Vector3, did_hit: bool)
-signal melee_swung(attacker: FighterActor, origin: Vector3, dir: Vector3, weapon_id: String, did_hit: bool)
+signal shot_fired(shooter: FighterActor, origin: Vector3, hit_pos: Vector3, did_hit: bool, dmg_dealt: float, is_hs: bool)
+signal melee_swung(attacker: FighterActor, origin: Vector3, dir: Vector3, weapon_id: String, did_hit: bool, dmg_dealt: float)
 
 enum Phase { WARMUP, PLANE, SKYDIVE, PARACHUTE, GROUND, DEAD }
 
@@ -159,8 +159,28 @@ func _load_character_visual(c_id: String) -> void:
 	_pivot.add_child(_model_root)
 	HumanoidPoser.stop_all_animations(_model_root)
 	HumanoidPoser.normalize_character_height(_model_root, 1.72)
+	_enhance_combat_materials(_model_root)
 	_skeleton = HumanoidPoser.find_skeleton(_model_root)
 	_bones = HumanoidPoser.cache_bones(_skeleton)
+
+
+func _enhance_combat_materials(node: Node) -> void:
+	if node is MeshInstance3D:
+		var mi := node as MeshInstance3D
+		if mi.mesh != null:
+			for si in mi.mesh.get_surface_count():
+				var m: Material = mi.get_active_material(si)
+				if m == null:
+					m = mi.mesh.surface_get_material(si)
+				if m is BaseMaterial3D:
+					var dup := m.duplicate() as BaseMaterial3D
+					dup.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+					dup.rim_enabled = true
+					dup.rim = 0.24
+					dup.rim_tint = 0.45
+					mi.set_surface_override_material(si, dup)
+	for child in node.get_children():
+		_enhance_combat_materials(child)
 
 
 func _build_parachute() -> void:
@@ -419,11 +439,12 @@ func step_fighter(delta: float, move_input: Vector2, want_jump: bool, want_fire:
 	var move_world: Vector3 = fwd * eff_in.y + right * eff_in.x
 	if move_world.length_squared() > 1.0:
 		move_world = move_world.normalized()
-	var sprint_spd: float = 5.1 if is_player else 4.1
+	var sprint_spd: float = 5.4 if is_player else 4.1
 	if char_id == "jorina" and is_player:
-		sprint_spd = 5.75  # Balanced Urban Dash speed
-	velocity.x = move_world.x * sprint_spd
-	velocity.z = move_world.z * sprint_spd
+		sprint_spd = 6.0
+	var acc: float = minf(1.0, delta * 15.0)
+	velocity.x = lerpf(velocity.x, move_world.x * sprint_spd, acc)
+	velocity.z = lerpf(velocity.z, move_world.z * sprint_spd, acc)
 	move_and_slide()
 
 	if want_fire and stun_t <= 0.0 and fire_cd <= 0.0 and reload_timer <= 0.0:
@@ -503,12 +524,13 @@ func _perform_fire(space_state: PhysicsDirectSpaceState3D, all_actors: Array) ->
 			if d < best_d and diff.normalized().dot(aim_dir) > 0.12:
 				best_d = d
 				best_victim = fa
-		melee_swung.emit(self, muzzle, aim_dir, weapon_id, best_victim != null)
+		var m_dmg_dealt: float = 0.0
 		if best_victim != null:
-			var m_dmg: float = float(st.get("dmg", 45.0))
+			m_dmg_dealt = float(st.get("dmg", 45.0))
 			if not is_player:
-				m_dmg *= 0.28 if best_victim.is_player else 0.55
-			best_victim.take_damage(m_dmg, self, str(st["name"]))
+				m_dmg_dealt *= 0.28 if best_victim.is_player else 0.55
+			best_victim.take_damage(m_dmg_dealt, self, str(st["name"]))
+		melee_swung.emit(self, muzzle, aim_dir, weapon_id, best_victim != null, m_dmg_dealt)
 		return
 
 	var rng_len: float = float(st.get("rng", 60.0))
@@ -529,6 +551,8 @@ func _perform_fire(space_state: PhysicsDirectSpaceState3D, all_actors: Array) ->
 		var hit: Dictionary = space_state.intersect_ray(qp)
 		var hit_pt: Vector3 = end_pt
 		var hit_enemy: bool = false
+		var final_dmg: float = 0.0
+		var is_hs: bool = false
 		if not hit.is_empty():
 			hit_pt = hit["position"] as Vector3
 			var col: Object = hit.get("collider")
@@ -536,11 +560,11 @@ func _perform_fire(space_state: PhysicsDirectSpaceState3D, all_actors: Array) ->
 				var target := col as FighterActor
 				if (target.phase == Phase.GROUND or target.phase == Phase.WARMUP) and target.spawn_protect_t <= 0.0:
 					hit_enemy = true
-					var is_hs: bool = is_player and (hit_pt.y >= target.global_position.y + 1.40)
+					is_hs = is_player and (hit_pt.y >= target.global_position.y + 1.40)
 					var power_scale: float = 1.0 if is_player else (0.22 if target.is_player else 0.55)
-					var final_dmg: float = base_dmg * power_scale * (head_mult if is_hs else 1.0)
+					final_dmg = base_dmg * power_scale * (head_mult if is_hs else 1.0)
 					target.take_damage(final_dmg, self, str(st["name"]) + (" [HEADSHOT]" if is_hs else ""))
-		shot_fired.emit(self, muzzle, hit_pt, hit_enemy)
+		shot_fired.emit(self, muzzle, hit_pt, hit_enemy, final_dmg, is_hs)
 
 
 func take_damage(amount: float, attacker: FighterActor, weapon_used: String) -> void:

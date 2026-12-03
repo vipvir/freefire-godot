@@ -61,6 +61,7 @@ var _chute_pad: _RoundPad
 var _item_pads: Dictionary = {}
 
 var _crosshair: _CrosshairView
+var _scope_overlay: Control
 var _combat_pads: Array[_RoundPad] = []
 var _all_tap_pads: Array[_RoundPad] = []
 var _layout_widgets: Dictionary = {}
@@ -68,6 +69,7 @@ var _layout_widgets: Dictionary = {}
 # Pure per-finger multi-touch registry: finger_index -> {"role": String, "pad": _RoundPad}
 var _touches: Dictionary = {}
 var _joy_center: Vector2 = Vector2.ZERO
+var _joy_home_pos: Vector2 = Vector2.ZERO
 var _fire_mouse_held: bool = false
 var _mouse_look: bool = false
 
@@ -142,29 +144,32 @@ func _input(event: InputEvent) -> void:
 		elif k.keycode == KEY_H:
 			medkit_pressed.emit()
 
-	# Pure multi-touch finger-index routing: Joystick + Swipe + Drag-Fire + Claw taps run simultaneously!
+	# Pure multi-touch finger-index routing: Dynamic Left Joystick + Right Swipe + Drag-Fire + Claw Pads!
 	if event is InputEventScreenTouch:
 		var t := event as InputEventScreenTouch
+		var vp_sz: Vector2 = get_viewport().get_visible_rect().size
 		if t.pressed:
-			# 1. FIRE pad (strict hit-test, generous circular tolerance, supports hold + drag!)
-			if _fire_pad.visible and _fire_pad.hits_point(t.position, 10.0) and not _has_touch_role("fire"):
+			# 1. FIRE pad (strict hit-test, supports hold + drag-aim!)
+			if _fire_pad.visible and _fire_pad.hits_point(t.position, 12.0) and not _has_touch_role("fire"):
 				_touches[t.index] = {"role": "fire", "pad": _fire_pad}
 				_fire_pad.set_down(true)
 				is_firing_held = true
-			# 2. Left Movement Joystick
-			elif _joy_panel.visible and _joy_hits_point(t.position, 34.0) and not _has_touch_role("joy"):
-				_touches[t.index] = {"role": "joy", "pad": null}
-				_joy_center = _joy_panel.get_global_rect().get_center()
-				_update_joystick(t.position)
 			else:
-				# 3. Any circular tactical/action pad (works EVEN while walking & firing!)
+				# 2. Any circular tactical/action pad first (works even while walking & firing!)
 				var hit_pad: _RoundPad = _find_hit_pad(t.position)
 				if hit_pad != null:
 					_touches[t.index] = {"role": "btn", "pad": hit_pad}
 					hit_pad.set_down(true)
 					hit_pad.trigger()
+				# 3. Dynamic Floating Left Joystick across lower-left screen zone (NEVER hijacks camera look!)
+				elif _joy_panel.visible and t.position.x < vp_sz.x * 0.40 and t.position.y > vp_sz.y * 0.22 and not _has_touch_role("joy"):
+					_touches[t.index] = {"role": "joy", "pad": null}
+					var jpos: Vector2 = t.position
+					_joy_panel.position = jpos - _joy_panel.size * 0.5
+					_joy_center = jpos
+					_update_joystick(t.position)
 				elif not _has_touch_role("look"):
-					# 4. Empty area anywhere -> smooth 60 FPS Look / Camera Swipe
+					# 4. Right side / empty screen -> smooth 60 FPS Camera Swipe
 					_touches[t.index] = {"role": "look", "pad": null}
 		else:
 			if _touches.has(t.index):
@@ -174,6 +179,7 @@ func _input(event: InputEvent) -> void:
 				_touches.erase(t.index)
 				if role == "joy":
 					move_vec = Vector2.ZERO
+					_joy_panel.position = _joy_home_pos
 					_center_joy_knob()
 				elif role == "fire":
 					if pad != null:
@@ -189,10 +195,13 @@ func _input(event: InputEvent) -> void:
 			if role == "joy":
 				_update_joystick(d.position)
 			elif role == "fire":
-				# Free Fire Drag-Fire: swipe thumb up/down/sideways while holding FIRE!
-				look_delta += d.relative * 1.15
+				var rel_f: Vector2 = d.relative.clamp(Vector2(-75.0, -75.0), Vector2(75.0, 75.0))
+				if rel_f.length_squared() > 0.12:
+					look_delta += rel_f * 1.12
 			elif role == "look":
-				look_delta += d.relative
+				var rel_l: Vector2 = d.relative.clamp(Vector2(-75.0, -75.0), Vector2(75.0, 75.0))
+				if rel_l.length_squared() > 0.12:
+					look_delta += rel_l
 
 	# Ignore touch-emulated synthetic mouse events (device == -1) so multi-touch NEVER collides!
 	elif event is InputEventMouseButton and event.device != -1:
@@ -263,6 +272,18 @@ func flash_hit_marker(is_headshot: bool) -> void:
 		_crosshair.trigger_hit(is_headshot)
 
 
+func set_scoped_visual(scoped: bool) -> void:
+	if _scope_overlay != null:
+		_scope_overlay.visible = scoped
+	if _crosshair != null:
+		_crosshair.set_scoped(scoped)
+
+
+func set_crosshair_bloom(b: float) -> void:
+	if _crosshair != null:
+		_crosshair.set_bloom(b)
+
+
 func apply_hud_layout() -> void:
 	GameState.ensure_loaded()
 	var vp: Viewport = get_viewport()
@@ -291,6 +312,8 @@ func apply_hud_layout() -> void:
 		ctrl.modulate.a = al
 	if _bomb_pad != null and _bomb_cyc_pad != null:
 		_bomb_cyc_pad.position = _bomb_pad.position + Vector2(_bomb_pad.size.x * 0.5 - 23.0, -50.0)
+	if _joy_panel != null:
+		_joy_home_pos = _joy_panel.position
 	_center_joy_knob()
 
 
@@ -461,6 +484,12 @@ func _build_hud() -> void:
 	_minimap.position = Vector2(6, 6); _minimap.size = Vector2(164, 164)
 	_minimap.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	map_box.add_child(_minimap)
+
+	# Scoped Tactical Vignette Ring (visible when SCOPE active)
+	_scope_overlay = _ScopeOverlay.new()
+	_scope_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_scope_overlay.visible = false
+	root.add_child(_scope_overlay)
 
 	# Center Crosshair with Hit-Marker Feedback
 	_crosshair = _CrosshairView.new()
@@ -682,16 +711,42 @@ class _RoundPad extends Control:
 			draw_string(f, Vector2(c.x - tw * 0.5, y0 + float(i) * line_h), ln, HORIZONTAL_ALIGNMENT_LEFT, -1, font_sz, text_color)
 
 
+class _ScopeOverlay extends Control:
+	func _init() -> void:
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+	func _draw() -> void:
+		var c := size * 0.5
+		var rad: float = minf(size.x, size.y) * 0.42
+		draw_arc(c, rad, 0.0, TAU, 64, Color(0.05, 0.08, 0.12, 0.85), 26.0)
+		draw_arc(c, rad - 12.0, 0.0, TAU, 64, Color(0.32, 0.84, 1.0, 0.65), 2.0)
+		draw_line(Vector2(c.x - rad, c.y), Vector2(c.x - 16.0, c.y), Color(0.15, 0.25, 0.35, 0.70), 1.5)
+		draw_line(Vector2(c.x + 16.0, c.y), Vector2(c.x + rad, c.y), Color(0.15, 0.25, 0.35, 0.70), 1.5)
+		draw_line(Vector2(c.x, c.y - rad), Vector2(c.x, c.y - 16.0), Color(0.15, 0.25, 0.35, 0.70), 1.5)
+		draw_line(Vector2(c.x, c.y + 16.0), Vector2(c.x, c.y + rad), Color(0.15, 0.25, 0.35, 0.70), 1.5)
+
+
 class _CrosshairView extends Control:
 	var hit_t: float = 0.0
 	var hit_hs: bool = false
+	var bloom: float = 0.0
+	var scoped: bool = false
 
 	func _init() -> void:
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
 
 	func trigger_hit(is_hs: bool) -> void:
-		hit_t = 0.22
+		hit_t = 0.24
 		hit_hs = is_hs
+		queue_redraw()
+
+	func set_bloom(b: float) -> void:
+		if absf(bloom - b) > 0.2:
+			bloom = b
+			queue_redraw()
+
+	func set_scoped(s: bool) -> void:
+		scoped = s
 		queue_redraw()
 
 	func _process(delta: float) -> void:
@@ -700,17 +755,20 @@ class _CrosshairView extends Control:
 			queue_redraw()
 
 	func _draw() -> void:
-		var col := Color(1.0, 1.0, 1.0, 0.92)
-		draw_rect(Rect2(-13, -1, 8, 2), col)
-		draw_rect(Rect2(5, -1, 8, 2), col)
-		draw_rect(Rect2(-1, -13, 2, 8), col)
-		draw_rect(Rect2(-1, 5, 2, 8), col)
+		var gap: float = (4.0 if scoped else 6.0) + bloom
+		var tick: float = 9.0
+		var col := Color(1.0, 0.32, 0.28, 0.96) if scoped else Color(1.0, 1.0, 1.0, 0.94)
+		draw_circle(Vector2.ZERO, 2.2 if scoped else 1.5, Color(1.0, 0.22, 0.18, 0.92))
+		draw_rect(Rect2(-gap - tick, -1.0, tick, 2.0), col)
+		draw_rect(Rect2(gap, -1.0, tick, 2.0), col)
+		draw_rect(Rect2(-1.0, -gap - tick, 2.0, tick), col)
+		draw_rect(Rect2(-1.0, gap, 2.0, tick), col)
 		if hit_t > 0.0:
-			var hc := Color(1.0, 0.22, 0.16, minf(1.0, hit_t * 5.0)) if hit_hs else Color(1.0, 0.85, 0.22, minf(1.0, hit_t * 5.0))
-			draw_line(Vector2(-10, -10), Vector2(-4, -4), hc, 2.2)
-			draw_line(Vector2(4, 4), Vector2(10, 10), hc, 2.2)
-			draw_line(Vector2(10, -10), Vector2(4, -4), hc, 2.2)
-			draw_line(Vector2(-4, 4), Vector2(-10, 10), hc, 2.2)
+			var hc := Color(1.0, 0.20, 0.14, minf(1.0, hit_t * 5.0)) if hit_hs else Color(1.0, 0.85, 0.22, minf(1.0, hit_t * 5.0))
+			draw_line(Vector2(-11, -11), Vector2(-4, -4), hc, 2.4)
+			draw_line(Vector2(4, 4), Vector2(11, 11), hc, 2.4)
+			draw_line(Vector2(11, -11), Vector2(4, -4), hc, 2.4)
+			draw_line(Vector2(-4, 4), Vector2(-11, 11), hc, 2.4)
 
 
 class _MinimapView extends Control:

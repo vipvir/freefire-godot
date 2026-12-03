@@ -37,6 +37,8 @@ var _storm_tick_t: float = 0.0
 
 var _tracers: Array[Dictionary] = []
 var _tracer_mat: StandardMaterial3D = null
+var _flash_mat: StandardMaterial3D = null
+var _dmg_popups: Array[Dictionary] = []
 var _grenades: Array[Dictionary] = []
 var _shields: Array[Dictionary] = []
 var _blasts: Array[Dictionary] = []
@@ -49,6 +51,10 @@ func _ready() -> void:
 	_tracer_mat = StandardMaterial3D.new()
 	_tracer_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	_tracer_mat.albedo_color = Color(1.0, 0.88, 0.36)
+
+	_flash_mat = StandardMaterial3D.new()
+	_flash_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_flash_mat.albedo_color = Color(1.0, 0.72, 0.16)
 
 	_map = KeraniganjMap.new()
 	add_child(_map)
@@ -127,6 +133,7 @@ func _connect_hud() -> void:
 	_hud.shield_pressed.connect(_deploy_player_shield)
 	_hud.scope_toggled.connect(func() -> void:
 		_is_scoped = not _is_scoped
+		_hud.set_scoped_visual(_is_scoped)
 	)
 	_hud.jump_pressed.connect(func() -> void:
 		_want_jump_player = true
@@ -190,12 +197,39 @@ func _process(delta: float) -> void:
 			sens = float(GameState.settings.get("parachute_sens", 1.0))
 		elif _is_scoped:
 			sens = float(GameState.settings.get("scope_sens", 0.75))
-		_player.yaw -= l_delta.x * 0.0048 * sens
-		_player.aim_pitch = clampf(_player.aim_pitch - l_delta.y * 0.0044 * sens, -0.82, 0.78)
+		_player.yaw -= l_delta.x * 0.0046 * sens
+		_player.aim_pitch = clampf(_player.aim_pitch - l_delta.y * 0.0042 * sens, -0.82, 0.78)
+		# Free Fire Soft Aim-Assist while firing or scoped
+		if _hud.is_firing_held or _is_scoped:
+			_apply_soft_aim_assist(dt)
 		if _player._pivot != null:
 			_player._pivot.rotation.y = _player.yaw
+		var bloom: float = clampf(_player.fire_pulse * 8.0 + Vector2(_player.velocity.x, _player.velocity.z).length() * 0.8, 0.0, 12.0)
+		_hud.set_crosshair_bloom(bloom)
+	_update_damage_popups(dt)
 	_update_camera(dt)
 	_update_player_crosshair_ray()
+
+
+func _apply_soft_aim_assist(dt: float) -> void:
+	if _player.phase != FighterActor.Phase.GROUND and _player.phase != FighterActor.Phase.WARMUP:
+		return
+	var aim_fwd := Vector3(sin(_player.yaw), 0.0, cos(_player.yaw)).normalized()
+	var best_dot: float = 0.992  # ~7 degree cone around crosshair
+	var best_yaw: float = _player.yaw
+	for a in _actors:
+		if a == _player or (a.phase != FighterActor.Phase.GROUND and a.phase != FighterActor.Phase.WARMUP):
+			continue
+		var d: float = _player.global_position.distance_to(a.global_position)
+		if d > 48.0 or d < 1.5:
+			continue
+		var dir2 := Vector3(a.global_position.x - _player.global_position.x, 0.0, a.global_position.z - _player.global_position.z).normalized()
+		var dp: float = aim_fwd.dot(dir2)
+		if dp > best_dot:
+			best_dot = dp
+			best_yaw = atan2(dir2.x, dir2.z)
+	if best_dot > 0.992:
+		_player.yaw = lerp_angle(_player.yaw, best_yaw, minf(1.0, dt * 3.2))
 
 
 func _update_player_crosshair_ray() -> void:
@@ -518,7 +552,8 @@ func _update_safe_zone(delta: float) -> void:
 func _update_camera(delta: float) -> void:
 	if _camera == null or _player == null:
 		return
-	var desired_fov: float = 36.0 if _is_scoped else 58.0
+	var h_spd: float = Vector2(_player.velocity.x, _player.velocity.z).length()
+	var desired_fov: float = 32.0 if _is_scoped else (62.0 if h_spd > 4.0 else 58.0)
 	_camera.fov = lerpf(_camera.fov, desired_fov, minf(1.0, delta * 10.0))
 
 	if _player.phase == FighterActor.Phase.PLANE and _plane_node != null:
@@ -589,9 +624,10 @@ func _update_hud_banner() -> void:
 		_hud.show_end_screen(true, 1, _player.kills)
 
 
-func _on_melee_swung(attacker: FighterActor, origin: Vector3, dir: Vector3, w_id: String, did_hit: bool) -> void:
+func _on_melee_swung(attacker: FighterActor, origin: Vector3, dir: Vector3, w_id: String, did_hit: bool, dmg_dealt: float) -> void:
 	if attacker == _player and did_hit:
 		_hud.flash_hit_marker(false)
+		_spawn_dmg_popup(origin + dir * 2.0 + Vector3(0.0, 0.4, 0.0), dmg_dealt, false)
 	# Pure melee arc/whack visual — NO bullets!
 	var arc := MeshInstance3D.new()
 	var sp := ArmoryDB.get_weapon(w_id)
@@ -625,22 +661,64 @@ func _on_melee_swung(attacker: FighterActor, origin: Vector3, dir: Vector3, w_id
 	_tracers.append({"node": arc, "ttl": 0.14})
 
 
-func _on_shot_fired(shooter: FighterActor, origin: Vector3, hit_pos: Vector3, did_hit: bool) -> void:
+func _on_shot_fired(shooter: FighterActor, origin: Vector3, hit_pos: Vector3, did_hit: bool, dmg_dealt: float, is_hs: bool) -> void:
 	if shooter == _player and did_hit:
-		_hud.flash_hit_marker(false)
+		_hud.flash_hit_marker(is_hs)
+		_spawn_dmg_popup(hit_pos + Vector3(0.0, 0.35, 0.0), dmg_dealt, is_hs)
 	var seg: Vector3 = hit_pos - origin
 	var len_s: float = seg.length()
 	if len_s < 0.2:
 		return
+	var dir: Vector3 = seg / len_s
+	# Muzzle flash burst on shooter gun tip (for close visible shots)
+	if shooter == _player or (_camera != null and origin.distance_to(_camera.global_position) < 42.0):
+		var flash := MeshInstance3D.new()
+		var fm := SphereMesh.new()
+		fm.radius = 0.10; fm.height = 0.20
+		flash.mesh = fm
+		flash.material_override = _flash_mat
+		add_child(flash)
+		flash.global_position = origin + dir * 0.45
+		_tracers.append({"node": flash, "ttl": 0.05})
+
 	var beam := MeshInstance3D.new()
 	var bm := BoxMesh.new()
-	bm.size = Vector3(0.035, 0.035, minf(len_s, 45.0))
+	bm.size = Vector3(0.032, 0.032, minf(len_s, 45.0))
 	beam.mesh = bm
 	beam.material_override = _tracer_mat
 	add_child(beam)
 	beam.global_position = origin.lerp(hit_pos, 0.5)
 	beam.look_at(hit_pos, Vector3.UP)
-	_tracers.append({"node": beam, "ttl": 0.08})
+	_tracers.append({"node": beam, "ttl": 0.07})
+
+
+func _spawn_dmg_popup(pos: Vector3, dmg: float, is_hs: bool) -> void:
+	if dmg <= 0.5:
+		return
+	var lbl := Label3D.new()
+	lbl.text = "%d!" % int(round(dmg)) if is_hs else "%d" % int(round(dmg))
+	lbl.font_size = 54 if is_hs else 40
+	lbl.modulate = Color(1.0, 0.20, 0.16) if is_hs else Color(1.0, 0.92, 0.36)
+	lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	lbl.no_depth_test = true
+	add_child(lbl)
+	lbl.global_position = pos + Vector3(randf_range(-0.25, 0.25), 0.2, randf_range(-0.25, 0.25))
+	_dmg_popups.append({"node": lbl, "ttl": 0.68})
+
+
+func _update_damage_popups(delta: float) -> void:
+	for i in range(_dmg_popups.size() - 1, -1, -1):
+		var d: Dictionary = _dmg_popups[i]
+		var ttl: float = float(d["ttl"]) - delta
+		d["ttl"] = ttl
+		var ln := d["node"] as Label3D
+		if ln != null and is_instance_valid(ln):
+			ln.global_position.y += delta * 1.4
+			ln.modulate.a = clampf(ttl * 2.2, 0.0, 1.0)
+		if ttl <= 0.0:
+			if ln != null and is_instance_valid(ln):
+				ln.queue_free()
+			_dmg_popups.remove_at(i)
 
 
 func _update_tracers(delta: float) -> void:
