@@ -6,6 +6,7 @@ const WARMUP_CENTER := Vector3(0.0, 0.0, -260.0)
 const WARMUP_HALF := 28.0
 
 var loot_items: Array[Dictionary] = []
+var bonfires: Array[Dictionary] = []
 var loot_spawn_points: Array[Vector3] = []
 var drop_targets: Array[Vector3] = []
 
@@ -24,6 +25,7 @@ func _ready() -> void:
 	_build_vegetation_and_grass()
 	_build_safe_zone_wall()
 	_populate_loot()
+	_build_bonfires()
 
 
 func _process(delta: float) -> void:
@@ -35,6 +37,13 @@ func _process(delta: float) -> void:
 		if vis != null and is_instance_valid(vis):
 			vis.rotation.y += delta * 2.1
 			vis.position.y = float(item.get("base_y", 0.35)) + sin(_time * 3.0 + float(item.get("phase", 0.0))) * 0.08
+	for bf in bonfires:
+		if float(bf.get("cd", 0.0)) > 0.0:
+			bf["cd"] = maxf(0.0, float(bf["cd"]) - delta)
+		var flm := bf.get("flame") as Node3D
+		if flm != null and is_instance_valid(flm):
+			var p: float = 1.0 + sin(_time * 8.0 + float(bf["phase"])) * 0.14
+			flm.scale = Vector3(1.0, p, 1.0)
 
 
 func update_zone_visual(center: Vector2, radius: float) -> void:
@@ -302,31 +311,116 @@ func _build_safe_zone_wall() -> void:
 
 
 func _populate_loot() -> void:
-	var pool := ["ak47", "groza", "ump", "m1887", "kar98k", "deagle", "knife", "jharu", "bomb", "shield", "medkit", "armor"]
+	var pool: Array[String] = []
+	for g in ArmoryDB.GUN_POOL_LOOT:
+		pool.append(str(g))
+	# Sprinkle Katana styles, Melee, 4 Bombs, Shields, Armor, and Desi Consumables!
+	var extras := [
+		"katana_0", "katana_1", "katana_2", "knife", "jharu",
+		"bomb_frag", "bomb_acid", "bomb_flash", "bomb_smoke",
+		"shield", "armor", "mojo", "mojo", "tiger", "tiger", "steak", "herb"
+	]
+	for ex in extras:
+		pool.append(ex)
+
 	for i in loot_spawn_points.size():
 		var kind: String = pool[i % pool.size()]
 		spawn_loot(kind, loot_spawn_points[i], float(i) * 0.7)
-	# Also sprinkle 8 warmup weapons & tactical items on Spawn Island!
-	var warmup_pool := ["ak47", "ump", "m1887", "knife", "jharu", "deagle", "bomb", "shield"]
+
+	# Extra ring of diverse loot right around town center & village crossroads so guns + drinks + katanas are easy to grab!
+	var ring_extras := ["deagle", "m500", "ak47", "scar", "mp40", "m1887", "awm", "katana_1", "jharu", "mojo", "tiger", "herb", "bomb_acid", "bomb_flash", "shield"]
+	for j in ring_extras.size():
+		var a: float = float(j) * (TAU / float(ring_extras.size()))
+		var r: float = 14.0 + float(j % 3) * 14.0
+		spawn_loot(ring_extras[j], Vector3(cos(a) * r, 0.35, sin(a) * r), float(j) * 0.5)
+
+	# Also sprinkle 10 warmup items on Spawn Island!
+	var warmup_pool := ["deagle", "ak47", "mp40", "m1887", "katana_0", "knife", "jharu", "bomb_frag", "shield", "herb"]
 	for w_i in warmup_pool.size():
 		var ang: float = float(w_i) * (TAU / float(warmup_pool.size()))
-		var pos: Vector3 = WARMUP_CENTER + Vector3(cos(ang) * 7.5, 0.35, sin(ang) * 7.5)
+		var pos: Vector3 = WARMUP_CENTER + Vector3(cos(ang) * 7.8, 0.35, sin(ang) * 7.8)
 		spawn_loot(warmup_pool[w_i], pos, float(w_i))
+
+
+func _build_bonfires() -> void:
+	var spots := [
+		WARMUP_CENTER + Vector3(-11.0, 0.0, -6.0),
+		Vector3(-18.0, 0.0, 14.0),
+		Vector3(24.0, 0.0, -18.0),
+		Vector3(-56.0, 0.0, -48.0),
+		Vector3(58.0, 0.0, 44.0),
+		Vector3(-64.0, 0.0, 66.0),
+		Vector3(64.0, 0.0, -68.0),
+	]
+	for idx in spots.size():
+		var bp: Vector3 = spots[idx]
+		var holder := Node3D.new()
+		holder.position = bp
+		add_child(holder)
+
+		# Campfire logs base
+		for r_i in 3:
+			var log_m := MeshInstance3D.new()
+			var cm := CylinderMesh.new()
+			cm.top_radius = 0.11; cm.bottom_radius = 0.13; cm.height = 1.4
+			log_m.mesh = cm
+			log_m.rotation = Vector3(PI * 0.44, float(r_i) * (PI / 3.0), 0.0)
+			log_m.position.y = 0.12
+			log_m.material_override = _mat(Color(0.24, 0.13, 0.07), 0.9, 0.0)
+			holder.add_child(log_m)
+
+		# Glowing bonfire flame cone
+		var flame := MeshInstance3D.new()
+		var fm := CylinderMesh.new()
+		fm.top_radius = 0.05; fm.bottom_radius = 0.34; fm.height = 0.85
+		flame.mesh = fm
+		flame.position.y = 0.48
+		var flmat := StandardMaterial3D.new()
+		flmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		flmat.albedo_color = Color(1.0, 0.56, 0.12)
+		flame.material_override = flmat
+		holder.add_child(flame)
+
+		# Sizzling Beef Steak Grill above flame
+		var steak_m := MeshInstance3D.new()
+		var sm := BoxMesh.new()
+		sm.size = Vector3(0.46, 0.12, 0.32)
+		steak_m.mesh = sm
+		steak_m.position.y = 0.96
+		steak_m.material_override = _mat(Color(0.58, 0.22, 0.12), 0.55, 0.1)
+		holder.add_child(steak_m)
+
+		var lbl := Label3D.new()
+		lbl.text = "BONFIRE STEAK (100% HP)"
+		lbl.position = Vector3(0.0, 1.55, 0.0)
+		lbl.font_size = 24
+		lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		lbl.modulate = Color(1.0, 0.78, 0.32)
+		lbl.visibility_range_end = 26.0
+		holder.add_child(lbl)
+
+		bonfires.append({"pos": bp, "flame": flame, "cd": 0.0, "phase": float(idx) * 1.1})
 
 
 func spawn_loot(kind: String, pos: Vector3, phase: float = 0.0) -> void:
 	var node := Node3D.new()
 	node.position = pos
 	var col := Color(1.0, 0.78, 0.20)
-	if kind == "medkit":
-		col = Color(0.22, 0.92, 0.42)
+	if kind == "herb":
+		col = Color(0.20, 0.94, 0.38)
+	elif kind == "mojo":
+		col = Color(0.95, 0.18, 0.22)
+	elif kind == "tiger":
+		col = Color(1.0, 0.82, 0.14)
+	elif kind == "steak":
+		col = Color(0.76, 0.34, 0.16)
 	elif kind == "armor":
 		col = Color(0.28, 0.74, 1.0)
 	elif kind == "jharu":
 		col = Color(0.95, 0.44, 0.22)
-	elif kind == "knife":
-		col = Color(0.78, 0.86, 0.95)
-	elif kind == "bomb":
+	elif kind == "knife" or kind.begins_with("katana"):
+		col = Color(0.78, 0.92, 1.0)
+	elif kind.begins_with("bomb"):
 		col = Color(1.0, 0.42, 0.14)
 	elif kind == "shield":
 		col = Color(0.18, 0.88, 1.0)
@@ -344,18 +438,41 @@ func spawn_loot(kind: String, pos: Vector3, phase: float = 0.0) -> void:
 	ring.material_override = rmat
 	node.add_child(ring)
 
-	if HumanoidPoser.GUN_PATHS.has(kind):
+	if HumanoidPoser.has_gun_model(kind):
 		var g_vis: Node3D = HumanoidPoser.build_normalized_gun(kind)
 		g_vis.scale = Vector3.ONE * 1.15
 		node.add_child(g_vis)
-	elif kind == "bomb":
+	elif kind.begins_with("bomb"):
+		var b_spec: Dictionary = ArmoryDB.get_bomb_spec(kind)
 		var orb := MeshInstance3D.new()
 		var sm := SphereMesh.new()
-		sm.radius = 0.19
-		sm.height = 0.36
+		sm.radius = 0.19; sm.height = 0.36
 		orb.mesh = sm
-		orb.material_override = _mat(Color(0.24, 0.34, 0.18), 0.35, 0.25)
+		orb.material_override = _mat(b_spec["col"] as Color, 0.35, 0.25)
 		node.add_child(orb)
+	elif kind == "mojo" or kind == "tiger":
+		var bot := MeshInstance3D.new()
+		var cm := CylinderMesh.new()
+		cm.top_radius = 0.08 if kind == "mojo" else 0.11
+		cm.bottom_radius = 0.11
+		cm.height = 0.38 if kind == "mojo" else 0.28
+		bot.mesh = cm
+		bot.material_override = _mat(col, 0.25, 0.25)
+		node.add_child(bot)
+	elif kind == "herb":
+		var bowl := MeshInstance3D.new()
+		var sm := SphereMesh.new()
+		sm.radius = 0.20; sm.height = 0.22
+		bowl.mesh = sm
+		bowl.material_override = _mat(Color(0.16, 0.78, 0.28), 0.55, 0.05)
+		node.add_child(bowl)
+	elif kind == "steak":
+		var slab := MeshInstance3D.new()
+		var bm := BoxMesh.new()
+		bm.size = Vector3(0.38, 0.12, 0.26)
+		slab.mesh = bm
+		slab.material_override = _mat(Color(0.62, 0.24, 0.14), 0.55, 0.1)
+		node.add_child(slab)
 	elif kind == "shield":
 		var wall := MeshInstance3D.new()
 		var bm := BoxMesh.new()
@@ -372,8 +489,7 @@ func spawn_loot(kind: String, pos: Vector3, phase: float = 0.0) -> void:
 		var bm := BoxMesh.new()
 		bm.size = Vector3(0.42, 0.28, 0.34)
 		box.mesh = bm
-		var bmat := _mat(col, 0.42, 0.2)
-		box.material_override = bmat
+		box.material_override = _mat(col, 0.42, 0.2)
 		node.add_child(box)
 
 	add_child(node)

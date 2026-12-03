@@ -1,29 +1,9 @@
 class_name HumanoidPoser
 extends RefCounted
 
-const GUN_PATHS := {
-	"knife": "res://assets/models/guns/knife.glb",
-	"jharu": "res://assets/models/guns/jharu.glb",
-	"ak47": "res://assets/models/guns/ak47.glb",
-	"ump": "res://assets/models/guns/ump.glb",
-	"groza": "res://assets/models/guns/groza.glb",
-	"m1887": "res://assets/models/guns/m1887.glb",
-	"kar98k": "res://assets/models/guns/kar98k.glb",
-	"deagle": "res://assets/models/guns/deagle.glb",
-}
-
-# Target length, stock overhang behind right hand, grip vertical offset, left-hand foregrip distance
-const GUN_SPECS := {
-	"fists": {"len": 0.0, "back": 0.0, "grip_y": 0.0, "fore_dist": 0.0, "melee": true},
-	"knife": {"len": 0.36, "back": 0.09, "grip_y": 0.0, "fore_dist": 0.0, "center_y": true},
-	"jharu": {"len": 1.06, "back": 0.34, "grip_y": 0.0, "fore_dist": 0.0, "center_y": true},
-	"ak47": {"len": 0.72, "back": 0.22, "grip_y": 0.02, "fore_dist": 0.26},
-	"ump": {"len": 0.56, "back": 0.16, "grip_y": 0.01, "fore_dist": 0.22},
-	"groza": {"len": 0.62, "back": 0.22, "grip_y": 0.01, "fore_dist": 0.22},
-	"m1887": {"len": 0.72, "back": 0.18, "grip_y": 0.02, "fore_dist": 0.26},
-	"kar98k": {"len": 0.86, "back": 0.24, "grip_y": 0.02, "fore_dist": 0.28},
-	"deagle": {"len": 0.28, "back": 0.05, "grip_y": 0.02, "fore_dist": 0.0},
-}
+static func has_gun_model(weapon_id: String) -> bool:
+	var sp: Dictionary = ArmoryDB.get_weapon(weapon_id)
+	return str(sp.get("glb", "")) != ""
 
 
 static func compute_aabb(node: Node3D, parent_xform: Transform3D = Transform3D.IDENTITY) -> Dictionary:
@@ -112,11 +92,9 @@ static func normalize_character_height(model: Node3D, target_height: float = 1.7
 static func build_normalized_gun(weapon_id: String) -> Node3D:
 	var holder := Node3D.new()
 	holder.name = "Gun_" + weapon_id
-	if not GUN_PATHS.has(weapon_id):
-		return holder
-
-	var path: String = str(GUN_PATHS[weapon_id])
-	if not ResourceLoader.exists(path):
+	var spec: Dictionary = ArmoryDB.get_weapon(weapon_id)
+	var path: String = str(spec.get("glb", ""))
+	if path == "" or not ResourceLoader.exists(path):
 		return holder
 
 	var packed: Resource = load(path)
@@ -134,10 +112,11 @@ static func build_normalized_gun(weapon_id: String) -> Node3D:
 	gun_root.rotation.y = -PI * 0.5
 	holder.add_child(gun_root)
 
-	var spec: Dictionary = GUN_SPECS.get(weapon_id, {"len": 0.70, "back": 0.20, "grip_y": 0.02, "fore_dist": 0.24})
-	var target_len: float = float(spec["len"])
-	var back_overhang: float = float(spec["back"])
-	var grip_y: float = float(spec["grip_y"])
+	_apply_weapon_skin(gun_root, spec)
+
+	var target_len: float = float(spec.get("len", 0.70))
+	var back_overhang: float = float(spec.get("back", 0.20))
+	var grip_y: float = float(spec.get("grip_y", 0.02))
 
 	var raw_res: Dictionary = compute_aabb(gun_root, Transform3D.IDENTITY)
 	if bool(raw_res.get("ok", false)):
@@ -159,6 +138,40 @@ static func build_normalized_gun(weapon_id: String) -> Node3D:
 				-sb.position.z - back_overhang
 			)
 	return holder
+
+
+static func _apply_weapon_skin(node: Node, spec: Dictionary) -> void:
+	var has_katana: bool = spec.has("blade") and spec.has("edge")
+	var has_gun_tint: bool = spec.has("pri") and spec.has("acc")
+	if not has_katana and not has_gun_tint:
+		return
+	if node is MeshInstance3D:
+		var mi := node as MeshInstance3D
+		if mi.mesh != null:
+			for si in mi.mesh.get_surface_count():
+				var m: Material = mi.mesh.surface_get_material(si)
+				if m is BaseMaterial3D:
+					var dup := m.duplicate() as BaseMaterial3D
+					var mname: String = m.resource_name
+					if has_katana:
+						if "Blade" in mname:
+							dup.albedo_color = spec["blade"] as Color
+						elif "Edge" in mname:
+							var ecol: Color = spec["edge"] as Color
+							dup.albedo_color = ecol
+							dup.emission_enabled = true
+							dup.emission = ecol
+							dup.emission_energy_multiplier = 1.35
+						elif "Hilt" in mname:
+							dup.albedo_color = spec["hilt"] as Color
+					elif has_gun_tint:
+						if "Primary" in mname:
+							dup.albedo_color = spec["pri"] as Color
+						elif "Accent" in mname:
+							dup.albedo_color = spec["acc"] as Color
+					mi.set_surface_override_material(si, dup)
+	for child in node.get_children():
+		_apply_weapon_skin(child, spec)
 
 
 static func find_skeleton(root: Node) -> Skeleton3D:
@@ -385,12 +398,13 @@ static func pose_lobby_hero(
 	var l_fore: int = int(bones.get("l_fore", -1))
 	var l_hand: int = int(bones.get("l_hand", -1))
 
-	var spec: Dictionary = GUN_SPECS.get(weapon_id, {"fore_dist": 0.25})
-	var fore_dist: float = float(spec["fore_dist"])
+	var spec: Dictionary = ArmoryDB.get_weapon(weapon_id)
+	var fore_dist: float = float(spec.get("fore_dist", 0.25))
 	var is_jharu: bool = weapon_id == "jharu"
+	var is_katana: bool = weapon_id.begins_with("katana")
 	var is_knife: bool = weapon_id == "knife"
 	var is_fists: bool = weapon_id == "fists"
-	var is_pistol: bool = fore_dist < 0.05 and not is_jharu and not is_knife and not is_fists
+	var is_pistol: bool = fore_dist < 0.05 and not is_jharu and not is_knife and not is_fists and not is_katana
 
 	var gun_dir: Vector3
 	if is_fists:
@@ -402,6 +416,15 @@ static func pose_lobby_hero(
 		if l_arm >= 0 and l_fore >= 0 and l_hand >= 0:
 			aim_bone_world(skel, l_arm, l_fore, (Vector3.DOWN * 0.62 + char_left * 0.26 + fwd * 0.36).normalized())
 			aim_bone_world(skel, l_fore, l_hand, (fwd * 0.62 + Vector3.UP * (0.68 - sway * 1.2) + char_right * 0.20).normalized())
+	elif is_katana:
+		# Samurai / Free Fire Katana Hero Idle
+		gun_dir = (fwd * (0.48 + inspect * 0.06) + Vector3.UP * (0.74 + sway * 1.0) + char_right * 0.42).normalized()
+		if r_arm >= 0 and r_fore >= 0 and r_hand >= 0:
+			aim_bone_world(skel, r_arm, r_fore, (Vector3.DOWN * 0.72 + char_right * 0.34 + fwd * 0.24).normalized())
+			aim_bone_world(skel, r_fore, r_hand, (fwd * 0.52 + Vector3.UP * (0.70 + sway * 1.4) + char_left * 0.10).normalized())
+		if l_arm >= 0 and l_fore >= 0 and l_hand >= 0:
+			aim_bone_world(skel, l_arm, l_fore, (Vector3.DOWN * 0.78 + char_left * (0.36 - shift * 0.03) + fwd * 0.14).normalized())
+			aim_bone_world(skel, l_fore, l_hand, (Vector3.DOWN * 0.35 + fwd * 0.42 + char_right * 0.18).normalized())
 	elif is_knife:
 		# Tactical Commando Knife Stance
 		gun_dir = (fwd * 0.65 + Vector3.UP * (0.62 + sway * 1.2) + char_right * 0.34).normalized()
@@ -449,7 +472,7 @@ static func pose_lobby_hero(
 		gun_socket.look_at(gun_socket.global_position - gun_dir, up_v)
 
 	# Solve Left Arm directly toward the gun's REAL foregrip world position so hand grips barrel/handguard!
-	if not is_pistol and not is_jharu and not is_knife and not is_fists and l_arm >= 0 and l_fore >= 0 and l_hand >= 0:
+	if not is_pistol and not is_jharu and not is_knife and not is_fists and not is_katana and l_arm >= 0 and l_fore >= 0 and l_hand >= 0:
 		skel.force_update_all_bone_transforms()
 		var foregrip_world: Vector3 = grip_world + gun_dir * fore_dist + Vector3(0.0, 0.01, 0.0)
 		var l_shoulder_w: Vector3 = skel.to_global(skel.get_bone_global_pose(l_arm).origin)
@@ -536,10 +559,10 @@ static func pose_combat_character(
 				aim_bone_world(skel, l_fore, l_hand, (char_left * 0.55 + fwd * 0.65 + Vector3.UP * 0.40).normalized())
 		return
 
-	# Grounded / Jumping Combat Animation
-	var run_blend: float = clampf(move_speed / 5.5, 0.0, 1.0)
-	var stride: float = sin(phase_time * 11.5) * run_blend
-	var bounce: float = absf(sin(phase_time * 11.5)) * 0.05 * run_blend
+	# Grounded / Jumping Combat Animation (Normal natural stride cadence)
+	var run_blend: float = clampf(move_speed / 4.8, 0.0, 1.0)
+	var stride: float = sin(phase_time * 7.8) * run_blend
+	var bounce: float = absf(sin(phase_time * 7.8)) * 0.038 * run_blend
 
 	if spine >= 0 and spine2 >= 0:
 		var lean_f: float = 0.04 + 0.16 * run_blend
@@ -569,44 +592,47 @@ static func pose_combat_character(
 			aim_bone_world(skel, r_thigh, r_shin, (Vector3.DOWN + fwd * r_fwd_amt + char_right * 0.09).normalized())
 			if r_foot >= 0: aim_bone_world(skel, r_shin, r_foot, (Vector3.DOWN + fwd * r_knee_back + char_right * 0.03).normalized())
 
-	var spec: Dictionary = GUN_SPECS.get(weapon_id, {"fore_dist": 0.25})
-	var fore_dist: float = float(spec["fore_dist"])
+	var spec: Dictionary = ArmoryDB.get_weapon(weapon_id)
+	var fore_dist: float = float(spec.get("fore_dist", 0.25))
 	var is_jharu: bool = weapon_id == "jharu"
+	var is_katana: bool = weapon_id.begins_with("katana")
 	var is_knife: bool = weapon_id == "knife"
 	var is_fists: bool = weapon_id == "fists"
-	var is_pistol: bool = fore_dist < 0.05 and not is_jharu and not is_knife and not is_fists
-	var kick: float = fire_pulse * 0.18
+	var is_pistol: bool = fore_dist < 0.05 and not is_jharu and not is_knife and not is_fists and not is_katana
+	var kick: float = fire_pulse * 0.16
 
 	var gun_dir: Vector3
 	if is_fists:
-		# Boxing guard + explosive punch jab when fire_pulse > 0
-		var punch: float = sin(fire_pulse * PI) * 1.2
-		gun_dir = (fwd * (0.85 + punch * 0.3) + Vector3.UP * 0.25).normalized()
+		# Boxing guard + punch jab
+		var punch: float = sin(fire_pulse * PI) * 1.25
+		gun_dir = (fwd * (0.85 + punch * 0.35) + Vector3.UP * 0.25).normalized()
 		if r_arm >= 0 and r_fore >= 0 and r_hand >= 0:
-			aim_bone_world(skel, r_arm, r_fore, (Vector3.DOWN * (0.55 - punch * 0.5) + char_right * 0.22 + fwd * (0.35 + punch * 0.85)).normalized())
-			aim_bone_world(skel, r_fore, r_hand, (fwd * (0.62 + punch * 0.65) + Vector3.UP * (0.65 - punch * 0.45) + char_left * 0.16).normalized())
+			aim_bone_world(skel, r_arm, r_fore, (Vector3.DOWN * (0.55 - punch * 0.55) + char_right * 0.20 + fwd * (0.35 + punch * 0.90)).normalized())
+			aim_bone_world(skel, r_fore, r_hand, (fwd * (0.62 + punch * 0.70) + Vector3.UP * (0.65 - punch * 0.45) + char_left * 0.16).normalized())
 		if l_arm >= 0 and l_fore >= 0 and l_hand >= 0:
 			aim_bone_world(skel, l_arm, l_fore, (Vector3.DOWN * 0.58 + char_left * 0.24 + fwd * (0.38 - stride * 0.25)).normalized())
 			aim_bone_world(skel, l_fore, l_hand, (fwd * 0.64 + Vector3.UP * 0.62 + char_right * 0.18).normalized())
-	elif is_knife:
-		# Tactical rapid forward slash
-		var slash: float = sin(fire_pulse * PI) * 1.25
-		gun_dir = (fwd * (0.68 + slash * 0.65) + Vector3.UP * (0.55 - slash * 0.55) + char_right * (0.28 - slash * 0.65)).normalized()
+	elif is_knife or is_katana:
+		# Wide Diagonal Blade Slash ("কোপ"): wind-up up-right -> fierce diagonal cut across chest to low-left
+		var slash: float = sin(fire_pulse * PI)
+		var sweep: float = (fire_pulse - 0.5) * 2.0 if fire_pulse > 0.01 else 0.0
+		gun_dir = (fwd * (0.60 + slash * 0.75) + Vector3.UP * (0.65 - (1.0 - fire_pulse) * 0.85 * float(fire_pulse > 0.01)) + char_right * (0.42 - (1.0 - fire_pulse) * 1.15 * float(fire_pulse > 0.01))).normalized()
 		if r_arm >= 0 and r_fore >= 0 and r_hand >= 0:
-			aim_bone_world(skel, r_arm, r_fore, (Vector3.DOWN * 0.58 + char_right * (0.25 - slash * 0.38) + fwd * (0.42 + slash * 0.52)).normalized())
-			aim_bone_world(skel, r_fore, r_hand, (fwd * (0.72 + slash * 0.4) + Vector3.UP * (0.48 - slash * 0.38) + char_left * (0.1 + slash * 0.2)).normalized())
+			aim_bone_world(skel, r_arm, r_fore, (Vector3.DOWN * (0.50 - slash * 0.35) + char_right * (0.32 - (1.0 - fire_pulse) * 0.75 * float(fire_pulse > 0.01)) + fwd * (0.45 + slash * 0.75)).normalized())
+			aim_bone_world(skel, r_fore, r_hand, (fwd * (0.72 + slash * 0.55) + Vector3.UP * (0.55 - sweep * 0.25) + char_left * (0.18 + slash * 0.45)).normalized())
 		if l_arm >= 0 and l_fore >= 0 and l_hand >= 0:
 			aim_bone_world(skel, l_arm, l_fore, (Vector3.DOWN * 0.72 + char_left * 0.30 + fwd * (0.18 - stride * 0.35)).normalized())
 			aim_bone_world(skel, l_fore, l_hand, (fwd * 0.48 + Vector3.UP * 0.50 + char_right * 0.22).normalized())
 	elif is_jharu:
-		var swing: float = sin(fire_pulse * PI) * 1.15
-		gun_dir = (Vector3.UP * (0.72 - swing * 0.65) + fwd * (0.45 + swing * 0.65) + char_right * (0.38 - swing * 0.55)).normalized()
+		# Overhead Stick Whack ("লাঠির মত বারি"): raises stick high then smashes straight down!
+		var swing: float = sin(fire_pulse * PI) * 1.38
+		gun_dir = (Vector3.UP * (0.78 - swing * 1.05) + fwd * (0.42 + swing * 0.85) + char_right * (0.28 - swing * 0.35)).normalized()
 		if r_arm >= 0 and r_fore >= 0 and r_hand >= 0:
-			aim_bone_world(skel, r_arm, r_fore, (Vector3.DOWN * 0.68 + char_right * (0.28 - swing * 0.3) + fwd * (0.35 + swing * 0.4)).normalized())
-			aim_bone_world(skel, r_fore, r_hand, (fwd * (0.65 + swing * 0.3) + Vector3.UP * (0.55 - swing * 0.4) + char_right * 0.12).normalized())
+			aim_bone_world(skel, r_arm, r_fore, (Vector3.DOWN * (0.62 - swing * 0.45) + char_right * 0.24 + fwd * (0.38 + swing * 0.72)).normalized())
+			aim_bone_world(skel, r_fore, r_hand, (fwd * (0.58 + swing * 0.55) + Vector3.UP * (0.65 - swing * 0.90) + char_right * 0.08).normalized())
 		if l_arm >= 0 and l_fore >= 0 and l_hand >= 0:
-			aim_bone_world(skel, l_arm, l_fore, (Vector3.DOWN * 0.78 + char_left * 0.30 - fwd * (stride * 0.45)).normalized())
-			aim_bone_world(skel, l_fore, l_hand, (Vector3.DOWN * 0.45 + char_left * 0.15 + fwd * (0.35 - stride * 0.35)).normalized())
+			aim_bone_world(skel, l_arm, l_fore, (Vector3.DOWN * 0.74 + char_left * 0.28 - fwd * (stride * 0.45)).normalized())
+			aim_bone_world(skel, l_fore, l_hand, (Vector3.DOWN * 0.42 + char_left * 0.16 + fwd * (0.35 - stride * 0.35)).normalized())
 	elif is_pistol:
 		gun_dir = (fwd * 0.92 + Vector3.UP * (clampf(aim_pitch, -0.45, 0.45) + kick + bounce)).normalized()
 		if r_arm >= 0 and r_fore >= 0 and r_hand >= 0:
@@ -633,7 +659,7 @@ static func pose_combat_character(
 		var up_v: Vector3 = Vector3.FORWARD if absf(gun_dir.dot(Vector3.UP)) > 0.98 else Vector3.UP
 		gun_socket.look_at(gun_socket.global_position - gun_dir, up_v)
 
-	if not is_pistol and not is_jharu and not is_knife and not is_fists and l_arm >= 0 and l_fore >= 0 and l_hand >= 0:
+	if not is_pistol and not is_jharu and not is_knife and not is_fists and not is_katana and l_arm >= 0 and l_fore >= 0 and l_hand >= 0:
 		skel.force_update_all_bone_transforms()
 		var foregrip_world: Vector3 = grip_world + gun_dir * fore_dist
 		var l_shoulder_w: Vector3 = skel.to_global(skel.get_bone_global_pose(l_arm).origin)

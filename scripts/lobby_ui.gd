@@ -56,6 +56,7 @@ var _active_drawer: String = ""
 
 var _current_char: String = "jorina"
 var _current_weapon: String = "jharu"
+var _current_weapon_cat: String = "PISTOL"
 var _current_vault: int = 0
 var _current_mode: String = "br_keraniganj"
 
@@ -165,18 +166,8 @@ func _open_drawer(kind: String) -> void:
 				)
 				_drawer_body.add_child(card)
 		"weapon":
-			_drawer_title.text = "ARMORY · WEAPON LOADOUT"
-			for wp in WEAPONS:
-				var w_id: String = str(wp["id"])
-				var is_sel: bool = w_id == _current_weapon
-				var card := _make_weapon_card(wp, is_sel)
-				card.pressed.connect(func() -> void:
-					_current_weapon = w_id
-					weapon_selected.emit(w_id)
-					_open_drawer("")
-					_open_drawer("weapon")
-				)
-				_drawer_body.add_child(card)
+			_drawer_title.text = "ARMORY · 30 GUNS · KATANA · WALLS"
+			_build_armory_section()
 		"vault":
 			_drawer_title.text = "VAULT · JORINA STYLE"
 			for idx in VAULT_STYLES.size():
@@ -502,6 +493,110 @@ func _build_ui() -> void:
 	_toast_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_toast_lbl.visible = false
 	root.add_child(_toast_lbl)
+
+
+func _build_armory_section() -> void:
+	var cat_grid := GridContainer.new()
+	cat_grid.columns = 4
+	cat_grid.add_theme_constant_override("h_separation", 6)
+	cat_grid.add_theme_constant_override("v_separation", 6)
+	_drawer_body.add_child(cat_grid)
+
+	var short_tabs := [
+		["PISTOL", "PISTOLS"], ["AR", "AR"], ["SMG", "SMG"], ["SHOTGUN", "SHOTGUN"],
+		["SNIPER", "SNIPER/LMG"], ["KATANA", "KATANA/MELEE"], ["BOMB", "BOMBS"], ["GLOOWALL", "GLOO WALL"],
+	]
+	for tb in short_tabs:
+		var cid: String = tb[0]
+		var clbl: String = tb[1]
+		var active: bool = (_current_weapon_cat == cid)
+		var cb := Button.new()
+		cb.text = clbl
+		cb.custom_minimum_size = Vector2(104, 34)
+		cb.add_theme_font_size_override("font_size", 11)
+		var csb := StyleBoxFlat.new()
+		csb.bg_color = Color(1.0, 0.68, 0.14) if active else Color(0.11, 0.17, 0.27)
+		csb.set_corner_radius_all(6)
+		cb.add_theme_stylebox_override("normal", csb)
+		cb.add_theme_stylebox_override("hover", csb)
+		cb.add_theme_color_override("font_color", Color(0.06, 0.08, 0.12) if active else Color.WHITE)
+		cb.pressed.connect(func() -> void:
+			_current_weapon_cat = cid
+			_open_drawer("")
+			_open_drawer("weapon")
+		)
+		cat_grid.add_child(cb)
+
+	if _current_weapon_cat == "BOMB":
+		for b_spec in ArmoryDB.BOMBS:
+			var bid: String = str(b_spec["id"])
+			var is_sel: bool = (GameState.selected_bomb == bid)
+			var card := _make_item_btn(
+				("%s  [EQUIPPED]" if is_sel else "%s") % str(b_spec["name"]),
+				str(b_spec["desc"]),
+				Color(0.95, 0.48, 0.12, 0.30) if is_sel else Color(0.10, 0.16, 0.26, 0.88),
+				Color(1.0, 0.68, 0.18) if is_sel else Color(0.32, 0.44, 0.62),
+				78
+			)
+			card.pressed.connect(func() -> void:
+				GameState.selected_bomb = bid
+				GameState.save_settings()
+				show_toast("Bomb Ready: %s" % str(b_spec["name"]))
+				_open_drawer("")
+				_open_drawer("weapon")
+			)
+			_drawer_body.add_child(card)
+		return
+
+	if _current_weapon_cat == "GLOOWALL":
+		for g_spec in ArmoryDB.GLOO_WALLS:
+			var gid: String = str(g_spec["id"])
+			var is_sel: bool = (GameState.selected_gloowall == gid)
+			var gcol: Color = g_spec["wall"] as Color
+			var card := _make_item_btn(
+				("%s  [EQUIPPED]" if is_sel else "%s") % str(g_spec["name"]),
+				"Deployable Tactical Cover Wall · Style Skin",
+				Color(gcol.r * 0.45, gcol.g * 0.45, gcol.b * 0.45, 0.65) if is_sel else Color(gcol.r * 0.25, gcol.g * 0.25, gcol.b * 0.25, 0.45),
+				Color(gcol.r, gcol.g, gcol.b, 1.0),
+				78
+			)
+			card.pressed.connect(func() -> void:
+				GameState.selected_gloowall = gid
+				GameState.save_settings()
+				show_toast("Gloo Wall Skin: %s" % str(g_spec["name"]))
+				_open_drawer("")
+				_open_drawer("weapon")
+			)
+			_drawer_body.add_child(card)
+		return
+
+	var list: Array[Dictionary] = ArmoryDB.list_weapons_in_cat(_current_weapon_cat)
+	for wp in list:
+		var w_id: String = str(wp["id"])
+		var is_sel: bool = (w_id == _current_weapon)
+		var dmg_val: int = clampi(int(round(float(wp["dmg"]) / 1.5)), 15, 100)
+		var rate_val: int = clampi(int(round(12.0 / maxf(0.07, float(wp["cd"])))), 12, 100)
+		var rng_val: int = clampi(int(round(float(wp["rng"]) / 1.5)), 10, 100)
+		var card_d := {
+			"id": w_id,
+			"name": str(wp["name"]),
+			"cls": "%s · DMG %d (HS x%.1f) · MAG %d" % [str(wp["cat"]), int(wp["dmg"]), float(wp.get("head", 1.5)), int(wp["mag"])],
+			"dmg": dmg_val,
+			"rate": rate_val,
+			"rng": rng_val,
+		}
+		var card := _make_weapon_card(card_d, is_sel)
+		card.pressed.connect(func() -> void:
+			_current_weapon = w_id
+			if w_id.begins_with("katana"):
+				GameState.selected_katana = w_id
+			GameState.selected_weapon = w_id
+			GameState.save_settings()
+			weapon_selected.emit(w_id)
+			_open_drawer("")
+			_open_drawer("weapon")
+		)
+		_drawer_body.add_child(card)
 
 
 func _make_currency_pill(amount_text: String, col: Color, is_diamond: bool) -> Control:

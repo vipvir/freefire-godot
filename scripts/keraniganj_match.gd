@@ -5,7 +5,7 @@ enum MatchStage { WARMUP, MATCH, ENDED }
 
 const PLANE_START := Vector3(-120.0, 88.0, -120.0)
 const PLANE_END := Vector3(120.0, 88.0, 110.0)
-const PLANE_DURATION := 16.0
+const PLANE_DURATION := 20.0
 const WARMUP_SECONDS := 10.0
 
 var _map: KeraniganjMap = null
@@ -40,6 +40,7 @@ var _tracer_mat: StandardMaterial3D = null
 var _grenades: Array[Dictionary] = []
 var _shields: Array[Dictionary] = []
 var _blasts: Array[Dictionary] = []
+var _smoke_clouds: Array[Dictionary] = []
 
 
 func _ready() -> void:
@@ -87,7 +88,7 @@ func _connect_hud() -> void:
 		if _player != null:
 			_player.switch_weapon()
 			GameState.play_sfx(self, "ui")
-			var wname: String = str(FighterActor.WEAPON_STATS.get(_player.weapon_id, {}).get("name", _player.weapon_id.to_upper()))
+			var wname: String = str(ArmoryDB.get_weapon(_player.weapon_id).get("name", _player.weapon_id.to_upper()))
 			_hud.show_kill_feed("Equipped: %s" % wname)
 	)
 	_hud.reload_pressed.connect(func() -> void:
@@ -95,10 +96,34 @@ func _connect_hud() -> void:
 			_player.start_reload()
 	)
 	_hud.medkit_pressed.connect(func() -> void:
-		if _player != null and _player.use_medkit():
-			_hud.show_kill_feed("Used Medkit (+45 HP)")
+		if _player != null:
+			var msg: String = _player.consume_item(_player.active_consumable)
+			if msg == "":
+				for k in ["steak", "herb", "tiger", "mojo"]:
+					msg = _player.consume_item(k)
+					if msg != "":
+						break
+			if msg != "":
+				GameState.play_sfx(self, "ui")
+				_hud.show_kill_feed(msg)
+	)
+	_hud.consume_pressed.connect(func(kind: String) -> void:
+		if _player != null:
+			_player.active_consumable = kind
+			var msg: String = _player.consume_item(kind)
+			if msg != "":
+				GameState.play_sfx(self, "ui")
+				_hud.show_kill_feed(msg)
+			else:
+				_hud.show_kill_feed("No %s left! Find on map or Bonfire" % str(ArmoryDB.CONSUMABLES[kind]["name"]))
 	)
 	_hud.bomb_pressed.connect(_throw_player_bomb)
+	_hud.bomb_cycle_pressed.connect(func() -> void:
+		if _player != null:
+			var bname: String = _player.cycle_bomb_type()
+			GameState.play_sfx(self, "ui")
+			_hud.show_kill_feed("Bomb Type: %s" % bname)
+	)
 	_hud.shield_pressed.connect(_deploy_player_shield)
 	_hud.scope_toggled.connect(func() -> void:
 		_is_scoped = not _is_scoped
@@ -123,7 +148,7 @@ func _spawn_all_50_players() -> void:
 	var p_char: String = GameState.selected_char
 	var p_wp: String = GameState.selected_weapon
 	_player = FighterActor.new()
-	_player.setup(0, "YOU", true, p_char, p_wp)
+	_player.setup(0, "YOU", true, p_char, p_wp, GameState.selected_katana, GameState.selected_bomb)
 	_player.global_position = KeraniganjMap.WARMUP_CENTER + Vector3(0.0, 0.2, 4.0)
 	_player.armor = 50.0
 	_connect_actor_signals(_player)
@@ -132,16 +157,16 @@ func _spawn_all_50_players() -> void:
 
 	# 2. 49 AI Bots (Total = 50 Players on Spawn Island!)
 	var bot_chars := ["survivor", "winter", "ksk", "widow"]
-	var bot_weapons := ["ak47", "ump", "groza", "m1887", "deagle", "jharu"]
+	var bot_weapons := ["ak47", "scar", "ump", "mp40", "m1887", "deagle", "katana_1", "jharu"]
 	for i in range(1, 50):
 		var bot := FighterActor.new()
-		bot.setup(i, "BOT-%02d" % i, false, bot_chars[i % bot_chars.size()], bot_weapons[i % bot_weapons.size()])
+		bot.setup(i, "BOT-%02d" % i, false, bot_chars[i % bot_chars.size()], bot_weapons[i % bot_weapons.size()], "katana_%d" % (i % 10))
 		var ang: float = float(i) * (TAU / 49.0)
 		var rad: float = randf_range(5.5, 21.0)
 		bot.global_position = KeraniganjMap.WARMUP_CENTER + Vector3(cos(ang) * rad, 0.2, sin(ang) * rad)
 		bot.yaw = randf_range(-PI, PI)
 		bot.eject_delay = randf_range(0.6, PLANE_DURATION * 0.85)
-		bot.armor = 25.0
+		bot.armor = 30.0
 		_connect_actor_signals(bot)
 		add_child(bot)
 		_actors.append(bot)
@@ -150,6 +175,7 @@ func _spawn_all_50_players() -> void:
 
 func _connect_actor_signals(actor: FighterActor) -> void:
 	actor.shot_fired.connect(_on_shot_fired)
+	actor.melee_swung.connect(_on_melee_swung)
 	actor.eliminated.connect(_on_actor_eliminated)
 
 
@@ -163,6 +189,7 @@ func _physics_process(delta: float) -> void:
 	_update_grenades(delta)
 	_update_shields(delta)
 	_update_blasts(delta)
+	_update_smoke_clouds(delta)
 
 	# Handle 10-Second Pre-Match Warmup Countdown -> Cargo Plane Transition
 	if _stage == MatchStage.WARMUP:
@@ -230,10 +257,10 @@ func _begin_plane_flight() -> void:
 	_plane_active = true
 	for a in _actors:
 		a.hp = a.max_hp
-		a.prepare_drop_loadout(GameState.selected_weapon if a.is_player else "")
+		a.prepare_drop_loadout(GameState.selected_weapon if a.is_player else "", GameState.selected_katana if a.is_player else "katana_%d" % (a.actor_id % 10))
 		a.set_phase(FighterActor.Phase.PLANE)
 		a.global_position = PLANE_START
-	_hud.show_kill_feed("DROP OVER KERANIGANJ · FIGHT WITH HANDS/KNIFE/JHARU OR LOOT GUNS!")
+	_hud.show_kill_feed("DROP OVER KERANIGANJ · FIGHT WITH HANDS/KNIFE/JHARU/KATANA OR LOOT 30 GUNS!")
 
 
 func _eject_actor(actor: FighterActor) -> void:
@@ -293,8 +320,9 @@ func _compute_bot_ai(bot: FighterActor, delta: float, refresh_target: bool) -> D
 		if bot.bot_think_t <= 0.0:
 			bot.bot_think_t = randf_range(0.8, 1.8)
 			bot.bot_strafe_dir = -bot.bot_strafe_dir
-		var bot_is_melee: bool = bool(FighterActor.WEAPON_STATS.get(bot.weapon_id, {}).get("melee", false))
-		var want_fire: bool = dist_e < (3.2 if bot_is_melee else 34.0)
+		var bot_is_melee: bool = bool(ArmoryDB.get_weapon(bot.weapon_id).get("melee", false))
+		var target_in_smoke: bool = _is_in_smoke(best_enemy.global_position)
+		var want_fire: bool = (not target_in_smoke) and dist_e < (3.4 if bot_is_melee else 34.0)
 		var move_fwd: float = 0.85 if dist_e > 12.0 else (-0.35 if dist_e < 5.0 and not bot_is_melee else 0.78)
 		return {"move": Vector2(bot.bot_strafe_dir * 0.65, move_fwd), "jump": want_jump, "fire": want_fire}
 
@@ -317,6 +345,24 @@ func _compute_bot_ai(bot: FighterActor, delta: float, refresh_target: bool) -> D
 
 
 func _check_loot_pickup(actor: FighterActor) -> void:
+	# Check Bonfire Steak Stations for player (100% HP roast steak!)
+	if actor.is_player:
+		for bf in _map.bonfires:
+			if float(bf.get("cd", 0.0)) > 0.0:
+				continue
+			var bp: Vector3 = bf["pos"] as Vector3
+			if actor.global_position.distance_squared_to(bp) < 7.8:
+				bf["cd"] = 14.0
+				if actor.hp < actor.max_hp:
+					actor.hp = actor.max_hp
+					GameState.play_sfx(self, "ui")
+					_hud.show_kill_feed("ATE BONFIRE BEEF STEAK! 100% HP RESTORED!")
+				else:
+					actor.consumables["steak"] = int(actor.consumables.get("steak", 0)) + 1
+					GameState.play_sfx(self, "ui")
+					_hud.show_kill_feed("Packed Bonfire Beef Steak (+1)")
+				break
+
 	if actor.is_player and not bool(GameState.settings.get("auto_pickup", true)):
 		return
 	for item in _map.loot_items:
@@ -326,15 +372,15 @@ func _check_loot_pickup(actor: FighterActor) -> void:
 		if actor.global_position.distance_squared_to(lp) < 4.4:
 			var kind: String = str(item["kind"])
 			var taken: bool = false
-			if kind == "medkit":
-				actor.medkits += 1
+			if ArmoryDB.CONSUMABLES.has(kind):
+				actor.consumables[kind] = int(actor.consumables.get(kind, 0)) + 1
 				if actor.is_player:
-					_hud.show_kill_feed("Picked up Medkit")
+					_hud.show_kill_feed("Picked up %s" % str(ArmoryDB.CONSUMABLES[kind]["name"]))
 				taken = true
-			elif kind == "bomb":
-				actor.bombs += 1
+			elif kind.begins_with("bomb"):
+				actor.bomb_bag[kind] = int(actor.bomb_bag.get(kind, 0)) + 1
 				if actor.is_player:
-					_hud.show_kill_feed("Picked up Frag Grenade")
+					_hud.show_kill_feed("Picked up %s" % str(ArmoryDB.get_bomb_spec(kind)["name"]))
 				taken = true
 			elif kind == "shield":
 				actor.shields += 1
@@ -347,8 +393,9 @@ func _check_loot_pickup(actor: FighterActor) -> void:
 					if actor.is_player:
 						_hud.show_kill_feed("Picked up Tactical Vest")
 					taken = true
-			elif FighterActor.WEAPON_STATS.has(kind):
-				if actor.is_player or (not actor.has_any_gun() and not bool(FighterActor.WEAPON_STATS[kind]["melee"])):
+			elif ArmoryDB.weapons().has(kind):
+				var w_spec: Dictionary = ArmoryDB.get_weapon(kind)
+				if actor.is_player or (not actor.has_any_gun() and not bool(w_spec.get("melee", false))):
 					var picked_lbl: String = actor.pickup_weapon(kind)
 					if actor.is_player and picked_lbl != "":
 						_hud.show_kill_feed("Picked up %s" % picked_lbl)
@@ -461,6 +508,40 @@ func _update_hud_banner() -> void:
 		_hud.show_end_screen(true, 1, _player.kills)
 
 
+func _on_melee_swung(_attacker: FighterActor, origin: Vector3, dir: Vector3, w_id: String, did_hit: bool) -> void:
+	# Pure melee arc/whack visual — NO bullets!
+	var arc := MeshInstance3D.new()
+	var sp := ArmoryDB.get_weapon(w_id)
+	var is_whack: bool = str(sp.get("strike", "")) == "whack"
+	if is_whack:
+		var cm := CylinderMesh.new()
+		cm.top_radius = 0.75 if did_hit else 0.45
+		cm.bottom_radius = cm.top_radius
+		cm.height = 0.08
+		arc.mesh = cm
+	else:
+		var bm := BoxMesh.new()
+		bm.size = Vector3(1.55, 0.06, 0.28)
+		arc.mesh = bm
+	var amat := StandardMaterial3D.new()
+	amat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	amat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	if sp.has("edge"):
+		amat.albedo_color = sp["edge"] as Color
+		amat.albedo_color.a = 0.72
+	elif is_whack:
+		amat.albedo_color = Color(0.95, 0.72, 0.34, 0.55)
+	else:
+		amat.albedo_color = Color(0.86, 0.94, 1.0, 0.65)
+	arc.material_override = amat
+	add_child(arc)
+	arc.global_position = origin + dir * 1.15
+	arc.look_at(origin + dir * 3.0, Vector3.UP)
+	if not is_whack:
+		arc.rotate_z(0.52)
+	_tracers.append({"node": arc, "ttl": 0.14})
+
+
 func _on_shot_fired(_shooter: FighterActor, origin: Vector3, hit_pos: Vector3, _did_hit: bool) -> void:
 	var seg: Vector3 = hit_pos - origin
 	var len_s: float = seg.length()
@@ -488,8 +569,8 @@ func _update_tracers(delta: float) -> void:
 
 
 func _on_actor_eliminated(victim: FighterActor, killer: FighterActor, weapon_used: String) -> void:
-	# Drop medkit & random rifle where fighter was eliminated
-	_map.spawn_loot("medkit", Vector3(victim.global_position.x, 0.35, victim.global_position.z))
+	_map.spawn_loot("tiger", Vector3(victim.global_position.x, 0.35, victim.global_position.z))
+	_map.spawn_loot("herb", Vector3(victim.global_position.x + 1.1, 0.35, victim.global_position.z))
 	var k_name: String = killer.actor_name if killer != null else "BLUE ZONE"
 	_hud.show_kill_feed("%s eliminated %s (%s)" % [k_name, victim.actor_name, weapon_used])
 
@@ -505,9 +586,13 @@ func _on_actor_eliminated(victim: FighterActor, killer: FighterActor, weapon_use
 func _throw_player_bomb() -> void:
 	if _player == null or (_player.phase != FighterActor.Phase.GROUND and _player.phase != FighterActor.Phase.WARMUP):
 		return
-	if _player.bombs <= 0 or _player.bomb_cd > 0.0:
+	if _player.bomb_cd > 0.0:
 		return
-	_player.bombs -= 1
+	var b_id: String = _player.consume_bomb()
+	if b_id == "":
+		_hud.show_kill_feed("No Bombs left!")
+		return
+	var b_spec: Dictionary = ArmoryDB.get_bomb_spec(b_id)
 	_player.bomb_cd = 0.75
 	_player.fire_pulse = 0.9
 	GameState.play_sfx(self, "fist")
@@ -520,32 +605,29 @@ func _throw_player_bomb() -> void:
 	var g_node := Node3D.new()
 	var body := MeshInstance3D.new()
 	var sm := SphereMesh.new()
-	sm.radius = 0.14
-	sm.height = 0.28
+	sm.radius = 0.14; sm.height = 0.28
 	body.mesh = sm
 	var gmat := StandardMaterial3D.new()
-	gmat.albedo_color = Color(0.24, 0.36, 0.18)
+	gmat.albedo_color = b_spec["col"] as Color
 	gmat.roughness = 0.45
 	body.material_override = gmat
 	g_node.add_child(body)
 
 	var fuse := MeshInstance3D.new()
 	var fm := CylinderMesh.new()
-	fm.top_radius = 0.06
-	fm.bottom_radius = 0.06
-	fm.height = 0.09
+	fm.top_radius = 0.06; fm.bottom_radius = 0.06; fm.height = 0.09
 	fuse.mesh = fm
 	fuse.position = Vector3(0.0, 0.14, 0.0)
 	var fmat := StandardMaterial3D.new()
 	fmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	fmat.albedo_color = Color(1.0, 0.45, 0.12)
+	fmat.albedo_color = b_spec["glow"] as Color
 	fuse.material_override = fmat
 	g_node.add_child(fuse)
 
 	add_child(g_node)
 	g_node.global_position = start_pos
-	var vel: Vector3 = throw_dir * 18.5 + Vector3(0.0, 5.8, 0.0)
-	_grenades.append({"node": g_node, "pos": start_pos, "vel": vel, "ttl": 1.65, "age": 0.0, "owner": _player})
+	var vel: Vector3 = throw_dir * 16.5 + Vector3(0.0, 5.4, 0.0)
+	_grenades.append({"node": g_node, "pos": start_pos, "vel": vel, "ttl": 1.65, "age": 0.0, "owner": _player, "kind": b_id})
 
 
 func _update_grenades(delta: float) -> void:
@@ -555,7 +637,7 @@ func _update_grenades(delta: float) -> void:
 		var age: float = float(g["age"]) + delta
 		var pos: Vector3 = g["pos"] as Vector3
 		var vel: Vector3 = g["vel"] as Vector3
-		vel.y -= 18.5 * delta
+		vel.y -= 17.5 * delta
 		pos += vel * delta
 		if pos.y <= 0.16:
 			pos.y = 0.16
@@ -569,8 +651,8 @@ func _update_grenades(delta: float) -> void:
 		var gn := g["node"] as Node3D
 		if gn != null and is_instance_valid(gn):
 			gn.global_position = pos
-			gn.rotate_x(delta * 9.0)
-			gn.rotate_z(delta * 6.0)
+			gn.rotate_x(delta * 8.0)
+			gn.rotate_z(delta * 5.0)
 
 		var hit_enemy := false
 		if age > 0.25:
@@ -581,38 +663,92 @@ func _update_grenades(delta: float) -> void:
 						break
 
 		if ttl <= 0.0 or hit_enemy:
-			_explode_grenade(pos, g["owner"] as FighterActor)
+			_explode_grenade(pos, g["owner"] as FighterActor, str(g.get("kind", "bomb_frag")))
 			if gn != null and is_instance_valid(gn):
 				gn.queue_free()
 			_grenades.remove_at(i)
 
 
-func _explode_grenade(pos: Vector3, owner: FighterActor) -> void:
-	GameState.play_sfx(self, "boom")
+func _explode_grenade(pos: Vector3, owner: FighterActor, kind: String) -> void:
+	GameState.play_sfx(self, "boom" if kind != "bomb_smoke" else "shield")
+	var b_spec: Dictionary = ArmoryDB.get_bomb_spec(kind)
+
+	if kind == "bomb_smoke":
+		for k in 4:
+			var sm_n := MeshInstance3D.new()
+			var smm := SphereMesh.new()
+			smm.radius = 2.8; smm.height = 4.6
+			sm_n.mesh = smm
+			var smat := StandardMaterial3D.new()
+			smat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			smat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			smat.albedo_color = Color(0.76, 0.80, 0.84, 0.64)
+			sm_n.material_override = smat
+			add_child(sm_n)
+			sm_n.global_position = pos + Vector3(randf_range(-1.4, 1.4), 1.4, randf_range(-1.4, 1.4))
+			_smoke_clouds.append({"node": sm_n, "mat": smat, "pos": pos, "ttl": 10.0})
+		_hud.show_kill_feed("Deployed Smoke Cover!")
+		return
+
 	var blast := MeshInstance3D.new()
 	var sm := SphereMesh.new()
-	sm.radius = 1.0
-	sm.height = 2.0
+	sm.radius = 1.0; sm.height = 2.0
 	blast.mesh = sm
 	var bmat := StandardMaterial3D.new()
 	bmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	bmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	bmat.albedo_color = Color(1.0, 0.52, 0.12, 0.75)
+	bmat.albedo_color = b_spec["glow"] as Color
+	bmat.albedo_color.a = 0.78
 	blast.material_override = bmat
 	add_child(blast)
 	blast.global_position = pos + Vector3(0.0, 0.6, 0.0)
-	_blasts.append({"node": blast, "mat": bmat, "age": 0.0, "dur": 0.42})
+	_blasts.append({"node": blast, "mat": bmat, "age": 0.0, "dur": 0.48})
 
+	if kind == "bomb_acid":
+		for s_i in range(_shields.size() - 1, -1, -1):
+			var sn := _shields[s_i]["node"] as Node3D
+			if sn != null and is_instance_valid(sn) and sn.global_position.distance_to(pos) <= 8.0:
+				sn.queue_free()
+				_shields.remove_at(s_i)
+
+	var max_r: float = 8.5 if kind == "bomb_flash" else 7.0
+	var max_dmg: float = 38.0 if kind == "bomb_flash" else (68.0 if kind == "bomb_acid" else 145.0)
 	for a in _actors:
 		if a.phase != FighterActor.Phase.GROUND and a.phase != FighterActor.Phase.WARMUP:
 			continue
 		var d: float = a.global_position.distance_to(pos)
-		if d <= 6.8:
-			var falloff: float = clampf(1.0 - (d / 6.8) * 0.72, 0.28, 1.0)
-			var dmg: float = 95.0 * falloff
+		if d <= max_r:
+			var falloff: float = clampf(1.0 - (d / max_r) * 0.72, 0.28, 1.0)
+			var dmg: float = max_dmg * falloff
 			if a == owner:
 				dmg *= 0.35
-			a.take_damage(dmg, owner, "FRAG GRENADE")
+			if kind == "bomb_acid":
+				a.armor = maxf(0.0, a.armor - 55.0)
+			elif kind == "bomb_flash" and a != owner:
+				a.stun_t = maxf(a.stun_t, 3.5)
+			a.take_damage(dmg, owner, str(b_spec["name"]))
+
+
+func _update_smoke_clouds(delta: float) -> void:
+	for i in range(_smoke_clouds.size() - 1, -1, -1):
+		var sc: Dictionary = _smoke_clouds[i]
+		sc["ttl"] = float(sc["ttl"]) - delta
+		var ttl: float = float(sc["ttl"])
+		var sm := sc["mat"] as StandardMaterial3D
+		if sm != null and ttl < 2.0:
+			sm.albedo_color.a = clampf(ttl * 0.32, 0.0, 0.64)
+		if ttl <= 0.0:
+			var sn := sc["node"] as Node3D
+			if sn != null and is_instance_valid(sn):
+				sn.queue_free()
+			_smoke_clouds.remove_at(i)
+
+
+func _is_in_smoke(pos: Vector3) -> bool:
+	for sc in _smoke_clouds:
+		if pos.distance_to(sc["pos"] as Vector3) < 4.5:
+			return true
+	return false
 
 
 func _update_blasts(delta: float) -> void:
@@ -625,9 +761,9 @@ func _update_blasts(delta: float) -> void:
 		var bn := b["node"] as Node3D
 		var bm := b["mat"] as StandardMaterial3D
 		if bn != null and is_instance_valid(bn):
-			bn.scale = Vector3.ONE * lerpf(0.8, 6.2, frac)
+			bn.scale = Vector3.ONE * lerpf(0.8, 6.4, frac)
 		if bm != null:
-			bm.albedo_color.a = 0.75 * (1.0 - frac)
+			bm.albedo_color.a = 0.78 * (1.0 - frac)
 		if age >= dur:
 			if bn != null and is_instance_valid(bn):
 				bn.queue_free()
@@ -643,6 +779,7 @@ func _deploy_player_shield() -> void:
 	_player.shield_cd = 0.9
 	GameState.play_sfx(self, "shield")
 
+	var gw_spec: Dictionary = ArmoryDB.get_gloowall_spec(GameState.selected_gloowall)
 	var fwd := Vector3(sin(_player.yaw), 0.0, cos(_player.yaw))
 	var spawn_pos: Vector3 = _player.global_position + fwd * 2.35
 	spawn_pos.y = maxf(0.0, _player.global_position.y)
@@ -662,10 +799,10 @@ func _deploy_player_shield() -> void:
 	wall_m.mesh = wm
 	wall_m.position = Vector3(0.0, 1.08, 0.0)
 	var wmat := StandardMaterial3D.new()
-	wmat.albedo_color = Color(0.14, 0.62, 0.92, 0.84)
+	wmat.albedo_color = gw_spec["wall"] as Color
 	wmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	wmat.emission_enabled = true
-	wmat.emission = Color(0.16, 0.78, 1.0)
+	wmat.emission = gw_spec["emit"] as Color
 	wmat.emission_energy_multiplier = 0.55
 	wmat.roughness = 0.22
 	wall_m.material_override = wmat
@@ -677,7 +814,7 @@ func _deploy_player_shield() -> void:
 	frame_m.mesh = frm
 	frame_m.position = Vector3(0.0, 2.18, 0.0)
 	var fmat := StandardMaterial3D.new()
-	fmat.albedo_color = Color(0.10, 0.16, 0.24)
+	fmat.albedo_color = gw_spec["trim"] as Color
 	fmat.metallic = 0.75
 	frame_m.material_override = fmat
 	shield_sb.add_child(frame_m)
@@ -686,7 +823,7 @@ func _deploy_player_shield() -> void:
 	shield_sb.global_position = spawn_pos
 	shield_sb.rotation.y = _player.yaw
 	_shields.append({"node": shield_sb, "ttl": 18.0})
-	_hud.show_kill_feed("Deployed Gloo-Wall Shield!")
+	_hud.show_kill_feed("Deployed %s!" % str(gw_spec["name"]))
 
 
 func _update_shields(delta: float) -> void:

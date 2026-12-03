@@ -3,22 +3,11 @@ extends CharacterBody3D
 
 signal eliminated(victim: FighterActor, killer: FighterActor, weapon_used: String)
 signal shot_fired(shooter: FighterActor, origin: Vector3, hit_pos: Vector3, did_hit: bool)
+signal melee_swung(attacker: FighterActor, origin: Vector3, dir: Vector3, weapon_id: String, did_hit: bool)
 
 enum Phase { WARMUP, PLANE, SKYDIVE, PARACHUTE, GROUND, DEAD }
 
-const WEAPON_STATS := {
-	"fists": {"name": "BARE HANDS", "dmg": 28.0, "cd": 0.36, "rng": 2.7, "mag": 999, "spread": 0.0, "melee": true, "pellets": 1, "sfx": "fist"},
-	"knife": {"name": "COMBAT KNIFE", "dmg": 44.0, "cd": 0.32, "rng": 3.1, "mag": 999, "spread": 0.0, "melee": true, "pellets": 1, "sfx": "knife"},
-	"jharu": {"name": "DESI JHARU", "dmg": 52.0, "cd": 0.44, "rng": 3.5, "mag": 999, "spread": 0.02, "melee": true, "pellets": 1, "sfx": "jharu"},
-	"ak47": {"name": "AK47", "dmg": 24.0, "cd": 0.14, "rng": 75.0, "spread": 0.026, "mag": 30, "melee": false, "pellets": 1, "sfx": "gun"},
-	"groza": {"name": "GROZA", "dmg": 26.0, "cd": 0.12, "rng": 80.0, "spread": 0.020, "mag": 32, "melee": false, "pellets": 1, "sfx": "gun"},
-	"ump": {"name": "UMP", "dmg": 17.0, "cd": 0.095, "rng": 52.0, "spread": 0.032, "mag": 28, "melee": false, "pellets": 1, "sfx": "gun"},
-	"m1887": {"name": "M1887", "dmg": 20.0, "cd": 0.68, "rng": 24.0, "spread": 0.085, "mag": 2, "melee": false, "pellets": 5, "sfx": "gun"},
-	"kar98k": {"name": "KAR98K", "dmg": 78.0, "cd": 1.10, "rng": 120.0, "spread": 0.005, "mag": 5, "melee": false, "pellets": 1, "sfx": "gun"},
-	"deagle": {"name": "DESERT EAGLE", "dmg": 38.0, "cd": 0.34, "rng": 48.0, "spread": 0.018, "mag": 7, "melee": false, "pellets": 1, "sfx": "gun"},
-}
-
-const MELEE_CYCLE := ["fists", "knife", "jharu"]
+const MELEE_BASE := ["fists", "knife", "jharu"]
 
 const CHAR_PATHS := {
 	"jorina": "res://assets/models/characters/jorina.glb",
@@ -36,11 +25,20 @@ var is_player: bool = false
 var char_id: String = "survivor"
 var phase: Phase = Phase.WARMUP
 
-var hp: float = 100.0
-var max_hp: float = 100.0
+var hp: float = ArmoryDB.MAX_HP
+var max_hp: float = ArmoryDB.MAX_HP
 var armor: float = 0.0
-var medkits: int = 2
-var bombs: int = 2
+var dmg_reduction_t: float = 0.0
+var stun_t: float = 0.0
+var smoke_hidden: bool = false
+
+# Consumables (Steak=100%, Mojo=20%, Tiger/Speed=30%, Herbal Veggie=100% + 60s 50% DMG Guard)
+var consumables: Dictionary = {"steak": 1, "mojo": 2, "tiger": 2, "herb": 1}
+var active_consumable: String = "mojo"
+
+# Throwables & Gloo Walls
+var bomb_bag: Dictionary = {"bomb_frag": 2, "bomb_acid": 1, "bomb_flash": 1, "bomb_smoke": 1}
+var active_bomb: String = "bomb_frag"
 var shields: int = 2
 var bomb_cd: float = 0.0
 var shield_cd: float = 0.0
@@ -50,6 +48,7 @@ var weapon_id: String = "fists"
 var primary_gun: String = ""
 var secondary_gun: String = ""
 var melee_weapon_id: String = "fists"
+var katana_style_id: String = "katana_0"
 var backup_weapon_id: String = "fists"
 var ammo_in_mag: int = 0
 var reserve_ammo: int = 120
@@ -75,24 +74,29 @@ var _gun_socket: Node3D = null
 var _gun_node: Node3D = null
 var _parachute_node: Node3D = null
 var _name_label: Label3D = null
-var _last_pose_time: float = 0.0
 
 
-func setup(p_id: int, p_name: String, p_is_player: bool, p_char_id: String, p_weapon: String) -> void:
+func setup(p_id: int, p_name: String, p_is_player: bool, p_char_id: String, p_weapon: String, p_katana: String = "katana_0", p_bomb: String = "bomb_frag") -> void:
 	actor_id = p_id
 	actor_name = p_name
 	is_player = p_is_player
 	char_id = p_char_id
-	if p_weapon in MELEE_CYCLE:
+	katana_style_id = p_katana if ArmoryDB.weapons().has(p_katana) else "katana_0"
+	active_bomb = p_bomb if p_bomb in ["bomb_frag", "bomb_acid", "bomb_flash", "bomb_smoke"] else "bomb_frag"
+	max_hp = ArmoryDB.MAX_HP
+	hp = max_hp
+
+	var st: Dictionary = ArmoryDB.get_weapon(p_weapon)
+	if bool(st.get("melee", false)):
 		melee_weapon_id = p_weapon
 		primary_gun = ""
 		secondary_gun = ""
 		weapon_id = p_weapon
-		backup_weapon_id = "knife" if p_weapon != "knife" else "jharu"
+		backup_weapon_id = katana_style_id if p_weapon != katana_style_id else "jharu"
 	else:
 		primary_gun = p_weapon
-		secondary_gun = "deagle" if p_weapon != "deagle" else "ump"
-		melee_weapon_id = "knife"
+		secondary_gun = "usp" if p_weapon != "usp" else "deagle"
+		melee_weapon_id = katana_style_id
 		weapon_id = p_weapon
 		backup_weapon_id = melee_weapon_id
 	anim_time = float(p_id) * 0.37
@@ -117,7 +121,6 @@ func setup(p_id: int, p_name: String, p_is_player: bool, p_char_id: String, p_we
 	_pivot.add_child(_gun_socket)
 	equip_weapon(weapon_id)
 
-	# Build parachute visual (hidden until PARACHUTE phase)
 	_build_parachute()
 
 	if not is_player:
@@ -134,9 +137,8 @@ func setup(p_id: int, p_name: String, p_is_player: bool, p_char_id: String, p_we
 
 func _load_character_visual(c_id: String) -> void:
 	var path: String = str(CHAR_PATHS.get(c_id, CHAR_PATHS["survivor"]))
-	if not _scene_cache.has(path):
-		if ResourceLoader.exists(path):
-			_scene_cache[path] = load(path)
+	if not _scene_cache.has(path) and ResourceLoader.exists(path):
+		_scene_cache[path] = load(path)
 	var packed: Resource = _scene_cache.get(path)
 	if not (packed is PackedScene):
 		return
@@ -174,11 +176,11 @@ func _build_parachute() -> void:
 
 
 func equip_weapon(w_id: String) -> void:
-	if not WEAPON_STATS.has(w_id):
+	if not ArmoryDB.weapons().has(w_id):
 		return
 	weapon_id = w_id
-	var st: Dictionary = WEAPON_STATS[w_id]
-	ammo_in_mag = int(st["mag"])
+	var st: Dictionary = ArmoryDB.get_weapon(w_id)
+	ammo_in_mag = int(st.get("mag", 0))
 	reload_timer = 0.0
 	if _gun_node != null and is_instance_valid(_gun_node):
 		_gun_node.queue_free()
@@ -188,20 +190,26 @@ func equip_weapon(w_id: String) -> void:
 		_gun_socket.add_child(_gun_node)
 
 
-func prepare_drop_loadout(lobby_weapon: String) -> void:
-	# Drop like real BR: unarmed/melee by default (hands/knife/jharu) + pick up guns on map!
+func prepare_drop_loadout(lobby_weapon: String, selected_katana: String = "katana_0") -> void:
+	# Drop empty-handed of firearms like BR: fight with Hands, Knife, Jharu, or Katana until looting a gun!
 	primary_gun = ""
 	secondary_gun = ""
 	reserve_ammo = 0
-	melee_weapon_id = lobby_weapon if lobby_weapon in MELEE_CYCLE else "fists"
-	bombs = maxi(bombs, 2)
+	katana_style_id = selected_katana if ArmoryDB.weapons().has(selected_katana) else "katana_0"
+	var l_st: Dictionary = ArmoryDB.get_weapon(lobby_weapon)
+	melee_weapon_id = lobby_weapon if bool(l_st.get("melee", false)) else "fists"
 	shields = maxi(shields, 2)
+	bomb_bag["bomb_frag"] = maxi(int(bomb_bag.get("bomb_frag", 0)), 2)
 	equip_weapon(melee_weapon_id)
-	backup_weapon_id = "knife" if melee_weapon_id != "knife" else "jharu"
+	backup_weapon_id = katana_style_id if melee_weapon_id != katana_style_id else "jharu"
 
 
 func has_any_gun() -> bool:
 	return primary_gun != "" or secondary_gun != ""
+
+
+func _melee_cycle_list() -> Array[String]:
+	return ["fists", "knife", "jharu", katana_style_id]
 
 
 func switch_weapon() -> void:
@@ -211,11 +219,11 @@ func switch_weapon() -> void:
 	if secondary_gun != "" and secondary_gun != primary_gun:
 		slots.append(secondary_gun)
 	if slots.is_empty():
-		# No gun equipped: cycle seamlessly between Hands (fists), Knife, and Jharu!
-		var idx: int = MELEE_CYCLE.find(weapon_id)
-		var next_melee: String = MELEE_CYCLE[(idx + 1) % MELEE_CYCLE.size()]
+		var m_list: Array[String] = _melee_cycle_list()
+		var idx: int = m_list.find(weapon_id)
+		var next_melee: String = m_list[(idx + 1) % m_list.size()]
 		melee_weapon_id = next_melee
-		backup_weapon_id = MELEE_CYCLE[(idx + 2) % MELEE_CYCLE.size()]
+		backup_weapon_id = m_list[(idx + 2) % m_list.size()]
 		equip_weapon(next_melee)
 		return
 	slots.append(melee_weapon_id)
@@ -227,16 +235,20 @@ func switch_weapon() -> void:
 
 
 func pickup_weapon(w_id: String) -> String:
-	if not WEAPON_STATS.has(w_id):
+	var ws: Dictionary = ArmoryDB.weapons()
+	if not ws.has(w_id):
 		return ""
-	if w_id in MELEE_CYCLE:
+	var st: Dictionary = ws[w_id] as Dictionary
+	if bool(st.get("melee", false)):
 		melee_weapon_id = w_id
-		if not has_any_gun() or (weapon_id in MELEE_CYCLE):
+		if w_id.begins_with("katana"):
+			katana_style_id = w_id
+		if not has_any_gun() or bool(ArmoryDB.get_weapon(weapon_id).get("melee", false)):
 			equip_weapon(w_id)
-		return str(WEAPON_STATS[w_id]["name"])
+		return str(st["name"])
 	if w_id == primary_gun or w_id == secondary_gun:
 		reserve_ammo += 40
-		return "%s +40 AMMO" % str(WEAPON_STATS[w_id]["name"])
+		return "%s +40 AMMO" % str(st["name"])
 	if primary_gun == "":
 		primary_gun = w_id
 		equip_weapon(w_id)
@@ -251,23 +263,74 @@ func pickup_weapon(w_id: String) -> String:
 		equip_weapon(w_id)
 	reserve_ammo += 60
 	backup_weapon_id = melee_weapon_id if secondary_gun == "" else secondary_gun
-	return str(WEAPON_STATS[w_id]["name"])
+	return str(st["name"])
 
 
 func start_reload() -> void:
-	var st: Dictionary = WEAPON_STATS[weapon_id]
-	var mag_sz: int = int(st["mag"])
-	if bool(st["melee"]) or ammo_in_mag >= mag_sz or reserve_ammo <= 0 or reload_timer > 0.0:
+	var st: Dictionary = ArmoryDB.get_weapon(weapon_id)
+	var mag_sz: int = int(st.get("mag", 0))
+	if bool(st.get("melee", false)) or ammo_in_mag >= mag_sz or reserve_ammo <= 0 or reload_timer > 0.0:
 		return
-	reload_timer = 1.25
+	reload_timer = 1.45
+
+
+func get_total_bombs() -> int:
+	var tot: int = 0
+	for k in bomb_bag.keys():
+		tot += int(bomb_bag[k])
+	return tot
+
+
+func cycle_bomb_type() -> String:
+	var keys := ["bomb_frag", "bomb_acid", "bomb_flash", "bomb_smoke"]
+	var i: int = keys.find(active_bomb)
+	for step in range(1, keys.size() + 1):
+		var cand: String = keys[(i + step) % keys.size()]
+		if int(bomb_bag.get(cand, 0)) > 0:
+			active_bomb = cand
+			return str(ArmoryDB.get_bomb_spec(cand)["name"])
+	active_bomb = keys[(i + 1) % keys.size()]
+	return str(ArmoryDB.get_bomb_spec(active_bomb)["name"])
+
+
+func consume_bomb(kind: String = "") -> String:
+	var k: String = active_bomb if kind == "" else kind
+	if int(bomb_bag.get(k, 0)) <= 0:
+		# Fallback to any available bomb in bag
+		var found := ""
+		for bk in bomb_bag.keys():
+			if int(bomb_bag[bk]) > 0:
+				found = str(bk)
+				break
+		if found == "":
+			return ""
+		k = found
+		active_bomb = found
+	bomb_bag[k] = int(bomb_bag[k]) - 1
+	return k
+
+
+func consume_item(kind: String) -> String:
+	if phase == Phase.DEAD or not ArmoryDB.CONSUMABLES.has(kind):
+		return ""
+	var cnt: int = int(consumables.get(kind, 0))
+	if cnt <= 0:
+		return ""
+	var spec: Dictionary = ArmoryDB.CONSUMABLES[kind]
+	var dr_secs: float = float(spec.get("dr_secs", 0.0))
+	if hp >= max_hp and dr_secs <= 0.0:
+		return "HP ALREADY FULL!"
+	consumables[kind] = cnt - 1
+	hp = minf(max_hp, hp + max_hp * float(spec.get("heal_pct", 0.2)))
+	if dr_secs > 0.0:
+		dmg_reduction_t = maxf(dmg_reduction_t, dr_secs)
+		return "%s · FULL HP + 50%% DMG GUARD (60s)" % str(spec["name"])
+	return "ATE/DRANK %s (HP %d/%d)" % [str(spec["name"]), int(hp), int(max_hp)]
 
 
 func use_medkit() -> bool:
-	if medkits <= 0 or hp >= max_hp or phase == Phase.DEAD:
-		return false
-	medkits -= 1
-	hp = minf(max_hp, hp + 45.0)
-	return true
+	var msg: String = consume_item(active_consumable)
+	return msg != "" and not msg.begins_with("HP ALREADY")
 
 
 func set_phase(new_phase: Phase) -> void:
@@ -291,12 +354,17 @@ func step_fighter(delta: float, move_input: Vector2, want_jump: bool, want_fire:
 		bomb_cd = maxf(0.0, bomb_cd - delta)
 	if shield_cd > 0.0:
 		shield_cd = maxf(0.0, shield_cd - delta)
+	if dmg_reduction_t > 0.0:
+		dmg_reduction_t = maxf(0.0, dmg_reduction_t - delta)
+	if stun_t > 0.0:
+		stun_t = maxf(0.0, stun_t - delta)
 	if fire_pulse > 0.0:
-		fire_pulse = maxf(0.0, fire_pulse - delta * 4.5)
+		fire_pulse = maxf(0.0, fire_pulse - delta * 3.4)
+
 	if reload_timer > 0.0:
 		reload_timer -= delta
 		if reload_timer <= 0.0:
-			var mag_sz: int = int(WEAPON_STATS[weapon_id]["mag"])
+			var mag_sz: int = int(ArmoryDB.get_weapon(weapon_id).get("mag", 0))
 			var need: int = mini(mag_sz - ammo_in_mag, reserve_ammo)
 			ammo_in_mag += need
 			reserve_ammo -= need
@@ -307,11 +375,10 @@ func step_fighter(delta: float, move_input: Vector2, want_jump: bool, want_fire:
 		var fwd_dir := Vector3(sin(yaw), 0.0, cos(yaw))
 		var right_dir := Vector3(-cos(yaw), 0.0, sin(yaw))
 		var steer: Vector3 = fwd_dir * clampf(move_input.y, -1.0, 1.0) + right_dir * clampf(move_input.x, -1.0, 1.0)
-		var h_speed: float = 16.0 if phase == Phase.SKYDIVE else 13.5
-		var v_fall: float = -24.0 if phase == Phase.SKYDIVE else -9.5
-		velocity = Vector3(steer.x * h_speed + fwd_dir.x * 4.0, v_fall, steer.z * h_speed + fwd_dir.z * 4.0)
+		var h_speed: float = 11.5 if phase == Phase.SKYDIVE else 9.6
+		var v_fall: float = -16.5 if phase == Phase.SKYDIVE else -7.2
+		velocity = Vector3(steer.x * h_speed + fwd_dir.x * 2.8, v_fall, steer.z * h_speed + fwd_dir.z * 2.8)
 		move_and_slide()
-		# Auto-open parachute below y = 24m during SKYDIVE, and land cleanly onto GROUND at y <= 0.15!
 		if phase == Phase.SKYDIVE and global_position.y <= 24.0:
 			set_phase(Phase.PARACHUTE)
 		elif is_on_floor() or global_position.y <= 0.15:
@@ -321,25 +388,26 @@ func step_fighter(delta: float, move_input: Vector2, want_jump: bool, want_fire:
 		_update_pose_lod(delta, cam_pos, frame_idx, 0.0, false)
 		return
 
-	# WARMUP or GROUND Movement + Gravity + Jump
+	# Normal Grounded Free Fire Physics Speed
 	if not is_on_floor():
-		velocity.y -= 24.0 * delta
-	elif want_jump:
-		velocity.y = 8.4
+		velocity.y -= 18.5 * delta
+	elif want_jump and stun_t <= 0.0:
+		velocity.y = 7.2
 
+	var eff_in: Vector2 = Vector2.ZERO if stun_t > 0.0 else move_input
 	var fwd: Vector3 = Vector3(sin(yaw), 0.0, cos(yaw))
 	var right: Vector3 = Vector3(-cos(yaw), 0.0, sin(yaw))
-	var move_world: Vector3 = fwd * move_input.y + right * move_input.x
+	var move_world: Vector3 = fwd * eff_in.y + right * eff_in.x
 	if move_world.length_squared() > 1.0:
 		move_world = move_world.normalized()
-	var sprint_spd: float = 7.4 if is_player else 5.8
+	var sprint_spd: float = 5.1 if is_player else 4.1
 	if char_id == "jorina" and is_player:
-		sprint_spd = 8.2  # Urban Dash skill!
+		sprint_spd = 5.75  # Balanced Urban Dash speed
 	velocity.x = move_world.x * sprint_spd
 	velocity.z = move_world.z * sprint_spd
 	move_and_slide()
 
-	if want_fire and fire_cd <= 0.0 and reload_timer <= 0.0:
+	if want_fire and stun_t <= 0.0 and fire_cd <= 0.0 and reload_timer <= 0.0:
 		_perform_fire(space_state, all_actors)
 
 	var h_spd: float = Vector2(velocity.x, velocity.z).length()
@@ -376,23 +444,22 @@ func _update_pose_lod(_delta: float, cam_pos: Vector3, frame_idx: int, h_spd: fl
 
 
 func _perform_fire(space_state: PhysicsDirectSpaceState3D, all_actors: Array) -> void:
-	var st: Dictionary = WEAPON_STATS[weapon_id]
-	var is_melee: bool = bool(st["melee"])
+	var st: Dictionary = ArmoryDB.get_weapon(weapon_id)
+	var is_melee: bool = bool(st.get("melee", false))
 	if not is_melee:
 		if ammo_in_mag <= 0:
 			if reserve_ammo > 0:
 				start_reload()
 				return
-			# Out of gun ammo -> automatically fight with hands / knife / jharu!
 			equip_weapon(melee_weapon_id)
-			st = WEAPON_STATS[weapon_id]
+			st = ArmoryDB.get_weapon(weapon_id)
 			is_melee = true
 		else:
 			ammo_in_mag -= 1
 			if ammo_in_mag <= 0 and reserve_ammo > 0:
 				start_reload()
 
-	fire_cd = float(st["cd"])
+	fire_cd = float(st.get("cd", 0.14))
 	fire_pulse = 1.0
 	if is_player:
 		GameState.play_sfx(self, str(st.get("sfx", "gun")))
@@ -401,9 +468,9 @@ func _perform_fire(space_state: PhysicsDirectSpaceState3D, all_actors: Array) ->
 	var aim_dir: Vector3 = Vector3(sin(yaw) * cos(aim_pitch), sin(aim_pitch), cos(yaw) * cos(aim_pitch)).normalized()
 
 	if is_melee:
-		# Jharu close-range melee sweep!
+		# Strictly melee swing / stick whack / katana slash — ZERO bullets!
 		var best_victim: FighterActor = null
-		var best_d: float = float(st["rng"])
+		var best_d: float = float(st.get("rng", 3.2))
 		for a in all_actors:
 			if a == self or not (a is FighterActor):
 				continue
@@ -412,17 +479,19 @@ func _perform_fire(space_state: PhysicsDirectSpaceState3D, all_actors: Array) ->
 				continue
 			var diff: Vector3 = fa.global_position - global_position
 			var d: float = diff.length()
-			if d < best_d and diff.normalized().dot(aim_dir) > 0.25:
+			if d < best_d and diff.normalized().dot(aim_dir) > 0.12:
 				best_d = d
 				best_victim = fa
-		shot_fired.emit(self, muzzle, muzzle + aim_dir * 2.2, best_victim != null)
+		melee_swung.emit(self, muzzle, aim_dir, weapon_id, best_victim != null)
 		if best_victim != null:
-			best_victim.take_damage(float(st["dmg"]), self, str(st["name"]))
+			best_victim.take_damage(float(st.get("dmg", 45.0)), self, str(st["name"]))
 		return
 
-	var rng_len: float = float(st["rng"])
-	var spread: float = float(st["spread"])
-	var pellets: int = int(st["pellets"])
+	var rng_len: float = float(st.get("rng", 60.0))
+	var spread: float = float(st.get("spread", 0.02))
+	var pellets: int = int(st.get("pellets", 1))
+	var base_dmg: float = float(st.get("dmg", 25.0))
+	var head_mult: float = float(st.get("head", 1.8))
 	for _p in pellets:
 		var dir: Vector3 = (aim_dir + Vector3(randf_range(-spread, spread), randf_range(-spread, spread), randf_range(-spread, spread))).normalized()
 		var end_pt: Vector3 = muzzle + dir * rng_len
@@ -438,7 +507,9 @@ func _perform_fire(space_state: PhysicsDirectSpaceState3D, all_actors: Array) ->
 				var target := col as FighterActor
 				if target.phase == Phase.GROUND or target.phase == Phase.WARMUP:
 					hit_enemy = true
-					target.take_damage(float(st["dmg"]), self, str(st["name"]))
+					var is_hs: bool = hit_pt.y >= target.global_position.y + 1.40
+					var final_dmg: float = base_dmg * (head_mult if is_hs else 1.0)
+					target.take_damage(final_dmg, self, str(st["name"]) + (" [HEADSHOT]" if is_hs else ""))
 		shot_fired.emit(self, muzzle, hit_pt, hit_enemy)
 
 
@@ -446,12 +517,14 @@ func take_damage(amount: float, attacker: FighterActor, weapon_used: String) -> 
 	if phase == Phase.DEAD:
 		return
 	if phase == Phase.WARMUP:
-		# Practice hit reaction without elimination during the 10-second Warmup Island!
 		fire_pulse = 0.4
 		return
 	var dmg: float = amount
+	# Herbal Gaja Sabzi buff: 50% Damage Reduction from ANY damage source for 60s!
+	if dmg_reduction_t > 0.0:
+		dmg *= 0.50
 	if armor > 0.0:
-		var absorbed: float = minf(armor, dmg * 0.45)
+		var absorbed: float = minf(armor, dmg * 0.38)
 		armor -= absorbed
 		dmg -= absorbed
 	hp -= dmg

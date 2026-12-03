@@ -5,6 +5,9 @@ const SAVE_PATH := "user://ff_settings.cfg"
 
 static var selected_char: String = "jorina"
 static var selected_weapon: String = "jharu"
+static var selected_katana: String = "katana_0"
+static var selected_bomb: String = "bomb_frag"
+static var selected_gloowall: String = "gw_cyber"
 static var selected_mode: String = "br_keraniganj"
 static var vault_style_idx: int = 0
 
@@ -49,6 +52,11 @@ static func ensure_loaded() -> void:
 	hud_layout = default_hud_layout()
 	var cfg := ConfigFile.new()
 	if cfg.load(SAVE_PATH) == OK:
+		if cfg.has_section_key("loadout", "char"): selected_char = str(cfg.get_value("loadout", "char"))
+		if cfg.has_section_key("loadout", "weapon"): selected_weapon = str(cfg.get_value("loadout", "weapon"))
+		if cfg.has_section_key("loadout", "katana"): selected_katana = str(cfg.get_value("loadout", "katana"))
+		if cfg.has_section_key("loadout", "bomb"): selected_bomb = str(cfg.get_value("loadout", "bomb"))
+		if cfg.has_section_key("loadout", "gloowall"): selected_gloowall = str(cfg.get_value("loadout", "gloowall"))
 		for k in settings.keys():
 			if cfg.has_section_key("settings", k):
 				settings[k] = cfg.get_value("settings", k)
@@ -64,6 +72,11 @@ static func ensure_loaded() -> void:
 
 static func save_settings() -> void:
 	var cfg := ConfigFile.new()
+	cfg.set_value("loadout", "char", selected_char)
+	cfg.set_value("loadout", "weapon", selected_weapon)
+	cfg.set_value("loadout", "katana", selected_katana)
+	cfg.set_value("loadout", "bomb", selected_bomb)
+	cfg.set_value("loadout", "gloowall", selected_gloowall)
 	for k in settings.keys():
 		cfg.set_value("settings", k, settings[k])
 	for bid in hud_layout.keys():

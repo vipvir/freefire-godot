@@ -34,7 +34,10 @@ var _time: float = 0.0
 
 
 func _ready() -> void:
+	GameState.ensure_loaded()
 	GameState.apply_graphics_and_audio(get_viewport())
+	_current_char = GameState.selected_char
+	_current_weapon = GameState.selected_weapon
 
 	_stage = LobbyStage.new()
 	add_child(_stage)
@@ -94,7 +97,8 @@ func _connect_ui() -> void:
 	)
 	_ui.weapon_selected.connect(func(weapon_id: String) -> void:
 		_equip_weapon(weapon_id)
-		_ui.show_toast("Equipped: %s" % weapon_id.to_upper())
+		var w_spec: Dictionary = ArmoryDB.get_weapon(weapon_id)
+		_ui.show_toast("Equipped: %s" % str(w_spec.get("name", weapon_id.to_upper())))
 	)
 	_ui.vault_style_selected.connect(func(idx: int) -> void:
 		_apply_vault_style(idx)

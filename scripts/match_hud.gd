@@ -6,7 +6,9 @@ signal open_chute_pressed()
 signal switch_gun_pressed()
 signal reload_pressed()
 signal medkit_pressed()
+signal consume_pressed(kind: String)
 signal bomb_pressed()
+signal bomb_cycle_pressed()
 signal shield_pressed()
 signal scope_toggled()
 signal jump_pressed()
@@ -14,16 +16,17 @@ signal play_again_pressed()
 signal return_lobby_pressed()
 signal settings_applied_midmatch()
 
+# All controllers use crisp 1:1 circular base sizes!
 const BASE_CTRL_SIZES := {
-	"joy": Vector2(140, 140),
-	"fire": Vector2(108, 108),
-	"scope": Vector2(78, 74),
-	"jump": Vector2(78, 70),
-	"bomb": Vector2(74, 70),
-	"shield": Vector2(74, 70),
-	"reload": Vector2(82, 46),
-	"gun_switch": Vector2(92, 46),
-	"heal": Vector2(86, 46),
+	"joy": Vector2(144, 144),
+	"fire": Vector2(114, 114),
+	"scope": Vector2(78, 78),
+	"jump": Vector2(76, 76),
+	"bomb": Vector2(76, 76),
+	"shield": Vector2(76, 76),
+	"reload": Vector2(72, 72),
+	"gun_switch": Vector2(82, 82),
+	"heal": Vector2(74, 74),
 }
 
 var move_vec: Vector2 = Vector2.ZERO
@@ -33,7 +36,9 @@ var is_firing_held: bool = false
 var _alive_lbl: Label
 var _kills_lbl: Label
 var _hp_fill: ColorRect
+var _hp_val_lbl: Label
 var _armor_fill: ColorRect
+var _buff_lbl: Label
 var _phase_lbl: Label
 var _feed_lbl: Label
 var _feed_t: float = 0.0
@@ -41,16 +46,18 @@ var _gun_lbl: Label
 var _ammo_lbl: Label
 
 var _joy_panel: Panel
-var _joy_knob: ColorRect
+var _joy_knob: Panel
 var _fire_btn: Button
 var _scope_btn: Button
 var _jump_btn: Button
 var _bomb_btn: Button
+var _bomb_cyc_btn: Button
 var _shield_btn: Button
 var _reload_btn: Button
 var _switch_btn: Button
 var _heal_btn: Button
 var _set_btn: Button
+var _item_btns: Dictionary = {}
 
 var _eject_btn: Button
 var _chute_btn: Button
@@ -93,7 +100,6 @@ func _process(delta: float) -> void:
 		if _feed_t <= 0.0:
 			_feed_lbl.visible = false
 
-	# Keyboard movement fallback
 	var kx: float = Input.get_axis("ui_left", "ui_right")
 	var ky: float = Input.get_axis("ui_down", "ui_up")
 	if Input.is_key_pressed(KEY_A): kx -= 1.0
@@ -122,6 +128,8 @@ func _input(event: InputEvent) -> void:
 			switch_gun_pressed.emit()
 		elif k.keycode == KEY_G:
 			bomb_pressed.emit()
+		elif k.keycode == KEY_B:
+			bomb_cycle_pressed.emit()
 		elif k.keycode == KEY_C:
 			shield_pressed.emit()
 		elif k.keycode == KEY_H:
@@ -130,7 +138,7 @@ func _input(event: InputEvent) -> void:
 	if event is InputEventScreenTouch:
 		var t := event as InputEventScreenTouch
 		if t.pressed:
-			# STRICT FIRE BUTTON HIT-TEST: bullets ONLY fire when pressing inside _fire_btn!
+			# STRICT FIRE-ONLY HIT-TEST: bullets NEVER fire unless pressing inside _fire_btn
 			if _fire_btn.visible and _fire_btn.get_global_rect().grow(6.0).has_point(t.position):
 				_fire_touch_id = t.index
 				is_firing_held = true
@@ -210,7 +218,7 @@ func apply_hud_layout() -> void:
 		var cfg: Dictionary = GameState.hud_layout.get(bid, {})
 		if ctrl == null or cfg.is_empty():
 			continue
-		var base_sz: Vector2 = BASE_CTRL_SIZES.get(bid, Vector2(74, 70)) as Vector2
+		var base_sz: Vector2 = BASE_CTRL_SIZES.get(bid, Vector2(74, 74)) as Vector2
 		var sc: float = clampf(float(cfg.get("scale", 1.0)), 0.65, 1.60)
 		var al: float = clampf(float(cfg.get("alpha", 0.90)), 0.35, 1.00)
 		var nx: float = clampf(float(cfg.get("nx", 0.5)), 0.04, 0.96)
@@ -223,19 +231,21 @@ func apply_hud_layout() -> void:
 		ctrl.size = sz
 		ctrl.position = Vector2(nx * vp_sz.x - sz.x * 0.5, ny * vp_sz.y - sz.y * 0.5)
 		ctrl.modulate.a = al
+	if _bomb_btn != null and _bomb_cyc_btn != null:
+		_bomb_cyc_btn.position = _bomb_btn.position + Vector2(_bomb_btn.size.x * 0.5 - 24.0, -48.0)
 	_center_joy_knob()
 
 
 func _center_joy_knob() -> void:
 	if _joy_panel != null and _joy_knob != null:
-		var sc: float = _joy_panel.size.x / 140.0
-		_joy_knob.size = Vector2(48.0, 48.0) * sc
+		var sc: float = _joy_panel.size.x / 144.0
+		_joy_knob.size = Vector2(54.0, 54.0) * sc
 		_joy_knob.position = (_joy_panel.size - _joy_knob.size) * 0.5
 
 
 func _update_joystick(pos: Vector2) -> void:
 	var delta_v: Vector2 = pos - _joy_center
-	var max_r: float = maxf(24.0, _joy_panel.size.x * 0.37)
+	var max_r: float = maxf(24.0, _joy_panel.size.x * 0.36)
 	if delta_v.length() > max_r:
 		delta_v = delta_v.normalized() * max_r
 	_joy_knob.position = (_joy_panel.size - _joy_knob.size) * 0.5 + delta_v
@@ -268,19 +278,42 @@ func update_hud(player: FighterActor, alive_cnt: int, phase_banner: String, p_ph
 	if player != null:
 		_kills_lbl.text = "%d KILLS" % player.kills
 		_hp_fill.size.x = 186.0 * clampf(player.hp / player.max_hp, 0.0, 1.0)
+		_hp_val_lbl.text = "%d/%d" % [ceili(player.hp), int(player.max_hp)]
 		_armor_fill.size.x = 186.0 * clampf(player.armor / 100.0, 0.0, 1.0)
-		var st: Dictionary = FighterActor.WEAPON_STATS.get(player.weapon_id, {})
+
+		if player.dmg_reduction_t > 0.0:
+			_buff_lbl.visible = true
+			_buff_lbl.text = "HERB SHIELD -50%% DMG · %ds" % ceili(player.dmg_reduction_t)
+		else:
+			_buff_lbl.visible = false
+
+		var st: Dictionary = ArmoryDB.get_weapon(player.weapon_id)
 		_gun_lbl.text = str(st.get("name", player.weapon_id.to_upper()))
 		if bool(st.get("melee", false)):
-			_ammo_lbl.text = "MELEE (NO AMMO)"
+			var act_lbl: String = "WHACK (MELEE)" if str(st.get("strike", "")) == "whack" else "SLASH (MELEE)"
+			_ammo_lbl.text = act_lbl if player.weapon_id != "fists" else "PUNCH (MELEE)"
 		elif player.reload_timer > 0.0:
 			_ammo_lbl.text = "RELOADING..."
 		else:
 			_ammo_lbl.text = "%d / %d" % [player.ammo_in_mag, player.reserve_ammo]
-		_heal_btn.text = "HEAL [%d]" % player.medkits
-		_bomb_btn.text = "BOMB\n[%d]" % player.bombs
-		_shield_btn.text = "SHIELD\n[%d]" % player.shields
-		_switch_btn.text = "GUN ⇄" if player.has_any_gun() else "HAND/KNIFE\nJHARU"
+
+		# Update consumables circular badges
+		var short_names := {"steak": "STK\n100%", "mojo": "MOJO\n20%", "tiger": "TIGR\n30%", "herb": "HERB\n50%DR"}
+		for ck in _item_btns.keys():
+			var b := _item_btns[ck] as Button
+			var cnt: int = int(player.consumables.get(ck, 0))
+			b.text = "%s\n[%d]" % [short_names[ck], cnt]
+
+		var active_c: String = player.active_consumable
+		var ac_cnt: int = int(player.consumables.get(active_c, 0))
+		_heal_btn.text = "%s\n[%d]" % [str(ArmoryDB.CONSUMABLES[active_c]["short"]), ac_cnt]
+
+		var b_spec: Dictionary = ArmoryDB.get_bomb_spec(player.active_bomb)
+		var b_short: String = str(b_spec["name"]).split(" ")[0]
+		_bomb_btn.text = "%s\n[%d]" % [b_short, int(player.bomb_bag.get(player.active_bomb, 0))]
+		_bomb_cyc_btn.text = "B ⇄\n(%d)" % player.get_total_bombs()
+		_shield_btn.text = "GLOO\n[%d]" % player.shields
+		_switch_btn.text = "GUN\n⇄" if player.has_any_gun() else "MELEE\n⇄"
 
 		_minimap.update_data(player.global_position, player.yaw, zone_c, zone_r, next_c, next_r, plane_pos, p_phase == FighterActor.Phase.PLANE, bots)
 
@@ -314,12 +347,12 @@ func _build_hud() -> void:
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(root)
 
-	# Top-Left Status Panel
+	# Top-Left Status Panel (Free Fire 200 HP + Armor + Herbal Shield Pill)
 	var tl := Panel.new()
 	tl.position = Vector2(20, 16)
-	tl.size = Vector2(260, 102)
+	tl.size = Vector2(264, 108)
 	tl.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	tl.add_theme_stylebox_override("panel", _panel_style(Color(0.05, 0.08, 0.14, 0.82), Color(1.0, 0.74, 0.18, 0.8)))
+	tl.add_theme_stylebox_override("panel", _panel_style(Color(0.05, 0.08, 0.14, 0.84), Color(1.0, 0.74, 0.18, 0.8)))
 	root.add_child(tl)
 
 	_alive_lbl = _lbl("50 ALIVE", 20, Color(1.0, 0.84, 0.28))
@@ -330,19 +363,27 @@ func _build_hud() -> void:
 	tl.add_child(_kills_lbl)
 
 	tl.add_child(_at(_lbl("HP", 13, Color.WHITE), Vector2(14, 42)))
-	var hp_bg := ColorRect.new(); hp_bg.color = Color(0.18, 0.22, 0.28); hp_bg.position = Vector2(56, 44); hp_bg.size = Vector2(186, 12); tl.add_child(hp_bg)
-	_hp_fill = ColorRect.new(); _hp_fill.color = Color(0.24, 0.88, 0.42); _hp_fill.size = Vector2(186, 12); hp_bg.add_child(_hp_fill)
+	var hp_bg := ColorRect.new(); hp_bg.color = Color(0.18, 0.22, 0.28); hp_bg.position = Vector2(56, 42); hp_bg.size = Vector2(186, 16); tl.add_child(hp_bg)
+	_hp_fill = ColorRect.new(); _hp_fill.color = Color(0.24, 0.88, 0.42); _hp_fill.size = Vector2(186, 16); hp_bg.add_child(_hp_fill)
+	_hp_val_lbl = _lbl("200/200", 11, Color.WHITE)
+	_hp_val_lbl.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_hp_val_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	hp_bg.add_child(_hp_val_lbl)
 
 	tl.add_child(_at(_lbl("ARM", 12, Color(0.75, 0.85, 1.0)), Vector2(14, 68)))
 	var arm_bg := ColorRect.new(); arm_bg.color = Color(0.18, 0.22, 0.28); arm_bg.position = Vector2(56, 70); arm_bg.size = Vector2(186, 8); tl.add_child(arm_bg)
 	_armor_fill = ColorRect.new(); _armor_fill.color = Color(0.30, 0.74, 1.0); _armor_fill.size = Vector2(0, 8); arm_bg.add_child(_armor_fill)
 
-	# In-match Settings Quick Button beside status card
-	_set_btn = _hud_btn("SET", Vector2(288, 16), Vector2(62, 42), Color(0.14, 0.20, 0.30, 0.92), func() -> void:
+	_buff_lbl = _lbl("HERB SHIELD -50% DMG · 60s", 12, Color(0.35, 1.0, 0.50))
+	_buff_lbl.position = Vector2(14, 84)
+	_buff_lbl.visible = false
+	tl.add_child(_buff_lbl)
+
+	# Round Settings Button
+	_set_btn = _round_btn("SET", Vector2(292, 16), Vector2(54, 54), Color(0.14, 0.20, 0.30, 0.92), Color(1.0, 0.78, 0.24), func() -> void:
 		if _settings_overlay != null:
 			_settings_overlay.open_settings("controls")
 	)
-	_set_btn.focus_mode = Control.FOCUS_NONE
 	root.add_child(_set_btn)
 
 	# Top-Center Phase Banner & Kill Feed
@@ -360,7 +401,7 @@ func _build_hud() -> void:
 
 	_feed_lbl = _lbl("", 16, Color(1.0, 0.82, 0.34))
 	_feed_lbl.anchor_left = 0.5; _feed_lbl.anchor_right = 0.5
-	_feed_lbl.offset_left = -260; _feed_lbl.offset_right = 260; _feed_lbl.offset_top = 68; _feed_lbl.offset_bottom = 96
+	_feed_lbl.offset_left = -280; _feed_lbl.offset_right = 280; _feed_lbl.offset_top = 68; _feed_lbl.offset_bottom = 96
 	_feed_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_feed_lbl.visible = false
 	root.add_child(_feed_lbl)
@@ -388,58 +429,82 @@ func _build_hud() -> void:
 		line.size = Vector2(8, 2) if absf(pt.y) < 3 else Vector2(2, 8)
 		_crosshair.add_child(line)
 
-	# Bottom-Center Compact Weapon Status Readout
+	# Bottom-Center Weapon Readout + 4 Round Desi Consumables (Steak, Mojo, Tiger, Herb)
 	var w_bar := Panel.new()
 	w_bar.anchor_left = 0.5; w_bar.anchor_right = 0.5; w_bar.anchor_top = 1.0; w_bar.anchor_bottom = 1.0
-	w_bar.offset_left = -140; w_bar.offset_right = 140; w_bar.offset_top = -74; w_bar.offset_bottom = -14
+	w_bar.offset_left = -148; w_bar.offset_right = 148; w_bar.offset_top = -126; w_bar.offset_bottom = -70
 	w_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	w_bar.add_theme_stylebox_override("panel", _panel_style(Color(0.05, 0.08, 0.14, 0.84), Color(1.0, 0.74, 0.18, 0.8)))
 	root.add_child(w_bar)
-	_gun_lbl = _lbl("BARE HANDS", 17, Color(1.0, 0.82, 0.24))
-	_gun_lbl.position = Vector2(12, 6); _gun_lbl.size = Vector2(256, 24)
+	_gun_lbl = _lbl("BARE HANDS", 16, Color(1.0, 0.82, 0.24))
+	_gun_lbl.position = Vector2(10, 4); _gun_lbl.size = Vector2(276, 22)
 	_gun_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	w_bar.add_child(_gun_lbl)
-	_ammo_lbl = _lbl("MELEE", 14, Color.WHITE)
-	_ammo_lbl.position = Vector2(12, 32); _ammo_lbl.size = Vector2(256, 20)
+	_ammo_lbl = _lbl("PUNCH (MELEE)", 13, Color.WHITE)
+	_ammo_lbl.position = Vector2(10, 28); _ammo_lbl.size = Vector2(276, 20)
 	_ammo_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	w_bar.add_child(_ammo_lbl)
 
-	# Floating Movable & Scalable Action Controls (Driven by GameState.hud_layout)
+	# Quick Consumable Row (Round Circular Pads) directly above bottom bar
+	var cons_row := HBoxContainer.new()
+	cons_row.anchor_left = 0.5; cons_row.anchor_right = 0.5; cons_row.anchor_top = 1.0; cons_row.anchor_bottom = 1.0
+	cons_row.offset_left = -140; cons_row.offset_right = 140; cons_row.offset_top = -194; cons_row.offset_bottom = -134
+	cons_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	cons_row.add_theme_constant_override("separation", 10)
+	root.add_child(cons_row)
+	var item_defs := [
+		{"id": "steak", "bg": Color(0.68, 0.24, 0.12, 0.92), "br": Color(1.0, 0.72, 0.35)},
+		{"id": "mojo",  "bg": Color(0.82, 0.14, 0.18, 0.92), "br": Color(1.0, 0.55, 0.55)},
+		{"id": "tiger", "bg": Color(0.86, 0.58, 0.08, 0.92), "br": Color(1.0, 0.92, 0.42)},
+		{"id": "herb",  "bg": Color(0.12, 0.62, 0.26, 0.92), "br": Color(0.45, 1.0, 0.55)},
+	]
+	for id_d in item_defs:
+		var ck: String = str(id_d["id"])
+		var ib := Button.new()
+		ib.text = ck.to_upper()
+		ib.custom_minimum_size = Vector2(58, 58)
+		ib.focus_mode = Control.FOCUS_NONE
+		ib.add_theme_font_size_override("font_size", 10)
+		ib.add_theme_stylebox_override("normal", _round_style(id_d["bg"] as Color, id_d["br"] as Color))
+		ib.add_theme_stylebox_override("hover", _round_style((id_d["bg"] as Color).lightened(0.15), Color.WHITE))
+		ib.pressed.connect(func() -> void: consume_pressed.emit(ck))
+		cons_row.add_child(ib)
+		_item_btns[ck] = ib
+		_combat_btns.append(ib)
+
+	# Circular / Round Touch Joystick
 	_joy_panel = Panel.new()
 	_joy_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var j_sb := StyleBoxFlat.new()
-	j_sb.bg_color = Color(0.10, 0.14, 0.22, 0.52)
-	j_sb.border_color = Color(1.0, 1.0, 1.0, 0.35)
-	j_sb.set_border_width_all(2)
-	j_sb.set_corner_radius_all(80)
-	_joy_panel.add_theme_stylebox_override("panel", j_sb)
+	_joy_panel.add_theme_stylebox_override("panel", _round_style(Color(0.08, 0.12, 0.20, 0.55), Color(1.0, 1.0, 1.0, 0.45)))
 	root.add_child(_joy_panel)
-	_joy_knob = ColorRect.new()
-	_joy_knob.color = Color(1.0, 0.80, 0.24, 0.85)
-	_joy_knob.size = Vector2(48, 48)
+	_joy_knob = Panel.new()
+	_joy_knob.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_joy_knob.add_theme_stylebox_override("panel", _round_style(Color(1.0, 0.78, 0.22, 0.92), Color.WHITE))
 	_joy_panel.add_child(_joy_knob)
 
-	# Dedicated FIRE button: MOUSE_FILTER_IGNORE so touch hits are handled strictly in _input(ScreenTouch/Mouse)!
+	# ALL Circular / Round Combat Buttons!
 	_fire_btn = Button.new()
 	_fire_btn.text = "FIRE"
 	_fire_btn.focus_mode = Control.FOCUS_NONE
 	_fire_btn.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_fire_btn.add_theme_stylebox_override("normal", _panel_style(Color(0.86, 0.16, 0.16, 0.94), Color(1.0, 0.72, 0.30)))
-	_fire_btn.add_theme_font_size_override("font_size", 21)
+	_fire_btn.add_theme_stylebox_override("normal", _round_style(Color(0.88, 0.16, 0.14, 0.94), Color(1.0, 0.76, 0.28)))
+	_fire_btn.add_theme_font_size_override("font_size", 20)
 	root.add_child(_fire_btn)
 
-	_scope_btn = _action_btn("SCOPE", Color(0.14, 0.42, 0.78, 0.90), Color(0.55, 0.86, 1.0), func() -> void: scope_toggled.emit())
-	_jump_btn = _action_btn("JUMP", Color(0.18, 0.24, 0.34, 0.90), Color(0.75, 0.85, 1.0), func() -> void: jump_pressed.emit())
-	_bomb_btn = _action_btn("BOMB\n[2]", Color(0.88, 0.42, 0.10, 0.92), Color(1.0, 0.84, 0.42), func() -> void: bomb_pressed.emit())
-	_shield_btn = _action_btn("SHIELD\n[2]", Color(0.10, 0.60, 0.86, 0.92), Color(0.65, 0.95, 1.0), func() -> void: shield_pressed.emit())
-	_reload_btn = _action_btn("RELOAD", Color(0.16, 0.22, 0.34, 0.90), Color(0.95, 0.76, 0.22), func() -> void: reload_pressed.emit())
-	_switch_btn = _action_btn("GUN ⇄", Color(0.24, 0.34, 0.52, 0.92), Color(0.65, 0.85, 1.0), func() -> void: switch_gun_pressed.emit())
-	_heal_btn = _action_btn("HEAL [2]", Color(0.16, 0.52, 0.26, 0.92), Color(0.55, 1.0, 0.70), func() -> void: medkit_pressed.emit())
+	_scope_btn = _round_action("SCOPE", Color(0.14, 0.42, 0.78, 0.90), Color(0.55, 0.86, 1.0), func() -> void: scope_toggled.emit())
+	_jump_btn = _round_action("JUMP", Color(0.18, 0.24, 0.34, 0.90), Color(0.75, 0.85, 1.0), func() -> void: jump_pressed.emit())
+	_bomb_btn = _round_action("FRAG\n[2]", Color(0.88, 0.42, 0.10, 0.92), Color(1.0, 0.84, 0.42), func() -> void: bomb_pressed.emit())
+	_bomb_cyc_btn = _round_action("B ⇄", Color(0.24, 0.20, 0.14, 0.92), Color(1.0, 0.76, 0.28), func() -> void: bomb_cycle_pressed.emit())
+	_bomb_cyc_btn.size = Vector2(46, 46)
+	_shield_btn = _round_action("GLOO\n[2]", Color(0.10, 0.60, 0.86, 0.92), Color(0.65, 0.95, 1.0), func() -> void: shield_pressed.emit())
+	_reload_btn = _round_action("RELOAD", Color(0.16, 0.22, 0.34, 0.90), Color(0.95, 0.76, 0.22), func() -> void: reload_pressed.emit())
+	_switch_btn = _round_action("GUN\n⇄", Color(0.24, 0.34, 0.52, 0.92), Color(0.65, 0.85, 1.0), func() -> void: switch_gun_pressed.emit())
+	_heal_btn = _round_action("HEAL", Color(0.16, 0.52, 0.26, 0.92), Color(0.55, 1.0, 0.70), func() -> void: medkit_pressed.emit())
 
-	for btn in [_scope_btn, _jump_btn, _bomb_btn, _shield_btn, _reload_btn, _switch_btn, _heal_btn]:
+	for btn in [_scope_btn, _jump_btn, _bomb_btn, _bomb_cyc_btn, _shield_btn, _reload_btn, _switch_btn, _heal_btn]:
 		root.add_child(btn)
 
-	_combat_btns.append_array([_fire_btn, _scope_btn, _jump_btn, _bomb_btn, _shield_btn, _reload_btn, _switch_btn, _heal_btn])
+	_combat_btns.append_array([_fire_btn, _scope_btn, _jump_btn, _bomb_btn, _bomb_cyc_btn, _shield_btn, _reload_btn, _switch_btn, _heal_btn])
 	_layout_widgets = {
 		"joy": _joy_panel,
 		"fire": _fire_btn,
@@ -452,25 +517,25 @@ func _build_hud() -> void:
 		"heal": _heal_btn,
 	}
 
-	# Contextual Plane EJECT & Skydive OPEN PARACHUTE Buttons
+	# Contextual Plane EJECT & Skydive OPEN PARACHUTE Circular-Pill Buttons
 	_eject_btn = Button.new()
 	_eject_btn.text = "JUMP / EJECT"
 	_eject_btn.focus_mode = Control.FOCUS_NONE
 	_eject_btn.anchor_left = 1.0; _eject_btn.anchor_right = 1.0; _eject_btn.anchor_top = 1.0; _eject_btn.anchor_bottom = 1.0
-	_eject_btn.offset_left = -246; _eject_btn.offset_right = -28; _eject_btn.offset_top = -150; _eject_btn.offset_bottom = -64
-	_eject_btn.add_theme_stylebox_override("normal", _panel_style(Color(1.0, 0.74, 0.08), Color.WHITE))
+	_eject_btn.offset_left = -226; _eject_btn.offset_right = -36; _eject_btn.offset_top = -150; _eject_btn.offset_bottom = -64
+	_eject_btn.add_theme_stylebox_override("normal", _round_style(Color(1.0, 0.74, 0.08), Color.WHITE))
 	_eject_btn.add_theme_color_override("font_color", Color(0.08, 0.08, 0.10))
-	_eject_btn.add_theme_font_size_override("font_size", 24)
+	_eject_btn.add_theme_font_size_override("font_size", 22)
 	_eject_btn.pressed.connect(func() -> void: eject_pressed.emit())
 	_eject_btn.visible = false
 	root.add_child(_eject_btn)
 
 	_chute_btn = Button.new()
-	_chute_btn.text = "OPEN PARACHUTE"
+	_chute_btn.text = "OPEN CHUTE"
 	_chute_btn.focus_mode = Control.FOCUS_NONE
 	_chute_btn.anchor_left = 1.0; _chute_btn.anchor_right = 1.0; _chute_btn.anchor_top = 1.0; _chute_btn.anchor_bottom = 1.0
-	_chute_btn.offset_left = -256; _chute_btn.offset_right = -28; _chute_btn.offset_top = -150; _chute_btn.offset_bottom = -64
-	_chute_btn.add_theme_stylebox_override("normal", _panel_style(Color(0.14, 0.62, 0.92), Color.WHITE))
+	_chute_btn.offset_left = -226; _chute_btn.offset_right = -36; _chute_btn.offset_top = -150; _chute_btn.offset_bottom = -64
+	_chute_btn.add_theme_stylebox_override("normal", _round_style(Color(0.14, 0.62, 0.92), Color.WHITE))
 	_chute_btn.add_theme_font_size_override("font_size", 20)
 	_chute_btn.pressed.connect(func() -> void: open_chute_pressed.emit())
 	_chute_btn.visible = false
@@ -490,41 +555,42 @@ func _build_hud() -> void:
 	_end_overlay.add_child(_end_title)
 
 	_end_sub = _lbl("KILLS: 0", 22, Color.WHITE)
-	_end_sub.anchor_left = 0.5; _end_sub.anchor_right = 0.5; _end_sub.anchor_top = 0.45
+	_end_sub.anchor_left = 0.5; _end_sub.anchor_right = 0.5; _end_title.anchor_top = 0.45
+	_end_sub.anchor_top = 0.45
 	_end_sub.offset_left = -360; _end_sub.offset_right = 360; _end_sub.offset_bottom = 40
 	_end_sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_end_overlay.add_child(_end_sub)
 
-	var again_b := _hud_btn("PLAY AGAIN", Vector2.ZERO, Vector2(210, 58), Color(1.0, 0.74, 0.10), func() -> void: play_again_pressed.emit())
+	var again_b := _round_btn("PLAY AGAIN", Vector2.ZERO, Vector2(210, 58), Color(1.0, 0.74, 0.10), Color.WHITE, func() -> void: play_again_pressed.emit())
 	again_b.add_theme_color_override("font_color", Color.BLACK)
 	again_b.anchor_left = 0.5; again_b.anchor_right = 0.5; again_b.anchor_top = 0.60
 	again_b.offset_left = -225; again_b.offset_right = -15; again_b.offset_bottom = 58
 	_end_overlay.add_child(again_b)
 
-	var lob_b := _hud_btn("RETURN TO LOBBY", Vector2.ZERO, Vector2(210, 58), Color(0.18, 0.28, 0.44), func() -> void: return_lobby_pressed.emit())
+	var lob_b := _round_btn("RETURN TO LOBBY", Vector2.ZERO, Vector2(210, 58), Color(0.18, 0.28, 0.44), Color.WHITE, func() -> void: return_lobby_pressed.emit())
 	lob_b.anchor_left = 0.5; lob_b.anchor_right = 0.5; lob_b.anchor_top = 0.60
 	lob_b.offset_left = 15; lob_b.offset_right = 225; lob_b.offset_bottom = 58
 	_end_overlay.add_child(lob_b)
 
 
-func _action_btn(txt: String, bg: Color, border_col: Color, cb: Callable) -> Button:
+func _round_action(txt: String, bg: Color, border_col: Color, cb: Callable) -> Button:
 	var b := Button.new()
 	b.text = txt
 	b.focus_mode = Control.FOCUS_NONE
-	b.add_theme_stylebox_override("normal", _panel_style(bg, border_col))
-	b.add_theme_stylebox_override("hover", _panel_style(bg.lightened(0.12), border_col))
-	b.add_theme_stylebox_override("pressed", _panel_style(bg.darkened(0.15), Color.WHITE))
-	b.add_theme_font_size_override("font_size", 13)
+	b.add_theme_stylebox_override("normal", _round_style(bg, border_col))
+	b.add_theme_stylebox_override("hover", _round_style(bg.lightened(0.12), border_col))
+	b.add_theme_stylebox_override("pressed", _round_style(bg.darkened(0.15), Color.WHITE))
+	b.add_theme_font_size_override("font_size", 12)
 	b.pressed.connect(cb)
 	return b
 
 
-func _hud_btn(txt: String, pos: Vector2, sz: Vector2, bg: Color, cb: Callable) -> Button:
+func _round_btn(txt: String, pos: Vector2, sz: Vector2, bg: Color, br: Color, cb: Callable) -> Button:
 	var b := Button.new()
 	b.text = txt; b.position = pos; b.size = sz
 	b.focus_mode = Control.FOCUS_NONE
-	b.add_theme_stylebox_override("normal", _panel_style(bg, Color(1.0, 1.0, 1.0, 0.35)))
-	b.add_theme_font_size_override("font_size", 14)
+	b.add_theme_stylebox_override("normal", _round_style(bg, br))
+	b.add_theme_font_size_override("font_size", 13)
 	b.pressed.connect(cb)
 	return b
 
@@ -541,10 +607,18 @@ func _at(ctrl: Control, pos: Vector2) -> Control:
 	return ctrl
 
 
+func _round_style(bg: Color, br: Color) -> StyleBoxFlat:
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = bg; sb.border_color = br
+	sb.set_border_width_all(3)
+	sb.set_corner_radius_all(999)
+	return sb
+
+
 func _panel_style(bg: Color, br: Color) -> StyleBoxFlat:
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = bg; sb.border_color = br
-	sb.set_border_width_all(2); sb.set_corner_radius_all(8)
+	sb.set_border_width_all(2); sb.set_corner_radius_all(12)
 	return sb
 
 
@@ -575,10 +649,8 @@ class _MinimapView extends Control:
 
 	func _draw() -> void:
 		draw_rect(Rect2(Vector2.ZERO, size), Color(0.14, 0.24, 0.16, 0.95))
-		# River band at South
 		var r_y: float = _to_map(0.0, 118.0).y
 		draw_rect(Rect2(Vector2(0, r_y), Vector2(size.x, size.y - r_y)), Color(0.12, 0.36, 0.56))
-		# Crossroads
 		var mid: Vector2 = size * 0.5
 		draw_line(Vector2(mid.x, 0), Vector2(mid.x, size.y), Color(0.28, 0.30, 0.34), 4.0)
 		draw_line(Vector2(0, mid.y), Vector2(size.x, mid.y), Color(0.28, 0.30, 0.34), 4.0)
