@@ -7,6 +7,16 @@ const PLANE_START := Vector3(-395.0, 118.0, -360.0)
 const PLANE_END := Vector3(395.0, 118.0, 360.0)
 const PLANE_DURATION := 28.0
 const WARMUP_SECONDS := 10.0
+const TOTAL_MATCH_SECONDS := 600.0
+# [hold_s, shrink_s, target_radius, storm_dps] -> ~540s + drop = 10-minute BR match
+const ZONE_SCHEDULE := [
+	[55.0, 45.0, 240.0, 2.5],
+	[50.0, 45.0, 155.0, 4.5],
+	[45.0, 40.0, 92.0,  7.0],
+	[40.0, 35.0, 48.0,  10.5],
+	[35.0, 30.0, 18.0,  14.0],
+	[30.0, 30.0, 0.0,   18.0],
+]
 
 var _map: KeraniganjMap = null
 var _hud: MatchHUD = null
@@ -29,14 +39,18 @@ var _scope_snap_t: float = 0.0
 var _cam_kick: float = 0.0
 var _recoil_recover: float = 0.0
 
-# 4-Stage Safe Zone State
+# 6-Stage 10-Minute Safe Zone State
+var _match_elapsed: float = 0.0
 var _zone_stage: int = 0
-var _zone_timer: float = 28.0
+var _zone_timer: float = 55.0
+var _zone_phase_dur: float = 45.0
 var _zone_shrinking: bool = false
 var _zone_center := Vector2.ZERO
 var _zone_radius: float = 380.0
+var _zone_start_c := Vector2.ZERO
+var _zone_start_r: float = 380.0
 var _next_center := Vector2.ZERO
-var _next_radius: float = 220.0
+var _next_radius: float = 240.0
 var _storm_tick_t: float = 0.0
 
 var _vehicles: Array[VehicleActor] = []
@@ -87,7 +101,7 @@ func _ready() -> void:
 	_camera = Camera3D.new()
 	_camera.current = true
 	_camera.fov = 58.0
-	_camera.far = 720.0
+	_camera.far = 335.0
 	add_child(_camera)
 
 	_hud = MatchHUD.new()
@@ -182,7 +196,8 @@ func _connect_hud() -> void:
 		_marker_pos = wpos
 		if _marker_beacon != null:
 			_marker_beacon.visible = active
-			_marker_beacon.global_position = Vector3(wpos.x, 45.0, wpos.y)
+			var mh: float = KeraniganjMap.get_terrain_height(wpos.x, wpos.y)
+			_marker_beacon.global_position = Vector3(wpos.x, mh + 45.0, wpos.y)
 		if active:
 			_hud.show_kill_feed("Marked Location (%dm away)" % int(Vector2(_player.global_position.x, _player.global_position.z).distance_to(wpos)))
 	)
@@ -204,7 +219,9 @@ func _spawn_all_50_players() -> void:
 	var p_wp: String = GameState.selected_weapon
 	_player = FighterActor.new()
 	_player.setup(0, "YOU", true, p_char, p_wp, GameState.selected_katana, GameState.selected_bomb)
-	_player.global_position = KeraniganjMap.WARMUP_CENTER + Vector3(0.0, 0.2, 4.0)
+	var p_sp: Vector3 = KeraniganjMap.WARMUP_CENTER + Vector3(0.0, 0.0, 4.0)
+	p_sp.y = KeraniganjMap.get_terrain_height(p_sp.x, p_sp.z) + 0.25
+	_player.global_position = p_sp
 	_player.armor = 50.0
 	_connect_actor_signals(_player)
 	add_child(_player)
@@ -212,13 +229,15 @@ func _spawn_all_50_players() -> void:
 
 	# 2. 49 AI Bots (Total = 50 Players on Spawn Island!)
 	var bot_chars := ["survivor", "winter", "ksk", "widow"]
-	var bot_weapons := ["ak47", "scar", "ump", "mp40", "m1887", "deagle", "katana_1", "jharu"]
+	var bot_weapons := ["ak47", "scar", "ump", "mp40", "ac80", "m24", "kar98k", "sks", "aug", "m1887", "deagle", "katana_1"]
 	for i in range(1, 50):
 		var bot := FighterActor.new()
 		bot.setup(i, "BOT-%02d" % i, false, bot_chars[i % bot_chars.size()], bot_weapons[i % bot_weapons.size()], "katana_%d" % (i % 10))
 		var ang: float = float(i) * (TAU / 49.0)
 		var rad: float = randf_range(5.5, 21.0)
-		bot.global_position = KeraniganjMap.WARMUP_CENTER + Vector3(cos(ang) * rad, 0.2, sin(ang) * rad)
+		var b_sp: Vector3 = KeraniganjMap.WARMUP_CENTER + Vector3(cos(ang) * rad, 0.0, sin(ang) * rad)
+		b_sp.y = KeraniganjMap.get_terrain_height(b_sp.x, b_sp.z) + 0.25
+		bot.global_position = b_sp
 		bot.yaw = randf_range(-PI, PI)
 		bot.eject_delay = randf_range(0.6, PLANE_DURATION * 0.85)
 		bot.armor = 30.0
@@ -541,7 +560,7 @@ func _physics_process(delta: float) -> void:
 		if (_player.phase == FighterActor.Phase.GROUND or _player.phase == FighterActor.Phase.WARMUP) and _player.active_vehicle == null:
 			_check_loot_pickup(_player)
 
-	# Step Vehicles (Drive Car, Bike, Van, CNG, Truck + Wrecks)
+	# Step Vehicles (Player + AI Bot Driving + Wrecks)
 	for vi in range(_vehicles.size() - 1, -1, -1):
 		var veh: VehicleActor = _vehicles[vi]
 		if not is_instance_valid(veh):
@@ -549,6 +568,18 @@ func _physics_process(delta: float) -> void:
 			continue
 		if _player != null and veh.driver == _player:
 			veh.step_vehicle(delta, _hud.move_vec.y, _hud.move_vec.x, _actors)
+		elif veh.driver != null and is_instance_valid(veh.driver):
+			var d_bot: FighterActor = veh.driver
+			var to_dest: Vector3 = d_bot.bot_goal - veh.global_position
+			to_dest.y = 0.0
+			var desired_y: float = atan2(to_dest.x, to_dest.z)
+			var steer_b: float = clampf(-angle_difference(veh.yaw, desired_y) * 2.2, -1.0, 1.0)
+			# Avoid plunging blindly into Ainta Lake center while driving!
+			var ahead_x: float = veh.global_position.x + sin(veh.yaw) * 15.0
+			var ahead_z: float = veh.global_position.z + cos(veh.yaw) * 15.0
+			if KeraniganjMap.AINTA_LAKE_RECT.has_point(Vector2(ahead_x, ahead_z)):
+				steer_b = 1.0 if (d_bot.actor_id % 2 == 0) else -1.0
+			veh.step_vehicle(delta, 0.86 if to_dest.length() > 14.0 else 0.0, steer_b, _actors)
 		else:
 			veh.step_vehicle(delta, 0.0, 0.0, _actors)
 		if veh.is_wreck and veh.wreck_ttl <= 0.0:
@@ -574,8 +605,9 @@ func _physics_process(delta: float) -> void:
 		if bot.phase == FighterActor.Phase.GROUND:
 			_check_loot_pickup(bot)
 
-	# Safe Zone Shrink & Storm Tick during GROUND match
+	# Match Clock + 6-Stage 10-Minute Safe Zone Shrink & Storm Tick
 	if _stage == MatchStage.MATCH:
+		_match_elapsed += delta
 		_update_safe_zone(delta)
 
 	_update_hud_banner()
@@ -628,10 +660,11 @@ func _compute_bot_ai(bot: FighterActor, delta: float, refresh_target: bool, spac
 
 	bot.bot_think_t -= delta
 	bot.bot_jump_t -= delta
+	bot.bot_roam_t -= delta
 	var want_jump: bool = false
 	if bot.bot_jump_t <= 0.0:
-		bot.bot_jump_t = randf_range(2.6, 6.0)
-		want_jump = (bot.phase == FighterActor.Phase.WARMUP) or (randf() < 0.16)
+		bot.bot_jump_t = randf_range(2.8, 6.2)
+		want_jump = (bot.phase == FighterActor.Phase.WARMUP) or (randf() < 0.14)
 
 	# Warmup Island: lively running, jumping, and light practice shooting!
 	if bot.phase == FighterActor.Phase.WARMUP:
@@ -644,17 +677,42 @@ func _compute_bot_ai(bot: FighterActor, delta: float, refresh_target: bool, spac
 			bot.yaw = lerp_angle(bot.yaw, atan2(g_dir.x, g_dir.z), minf(1.0, delta * 4.5))
 		return {"move": Vector2(0.0, 0.85), "jump": want_jump, "fire": (randf() < 0.005)}
 
+	# Bot Driving Vehicle: keep rotating toward distant POI / Safe Zone, exit on enemy or arrival!
+	if bot.active_vehicle != null:
+		var v: VehicleActor = bot.active_vehicle
+		var exit_now: bool = v.is_wreck or v.hp < v.max_hp * 0.28 or bot.bot_roam_t <= 0.0
+		if not exit_now and bot.global_position.distance_to(bot.bot_poi_goal) < 24.0:
+			exit_now = true
+		if not exit_now and refresh_target:
+			for a in _actors:
+				if a == bot or a.phase != FighterActor.Phase.GROUND or a.spawn_protect_t > 0.0:
+					continue
+				if bot.global_position.distance_to(a.global_position) < 40.0 and _has_los(bot, a, space_state):
+					exit_now = true
+					break
+		if exit_now:
+			bot.exit_vehicle()
+		else:
+			bot.bot_goal = bot.bot_poi_goal
+			return {"move": Vector2.ZERO, "jump": false, "fire": false}
+
+	# Self-heal when injured
+	if bot.hp < 95.0 and (bot.bot_target == null or bot.hp < 50.0):
+		for hk in ["medkit", "steak", "herb", "tiger", "mojo"]:
+			if bot.consume_item(hk) != "":
+				break
+
 	# Clear invalid or shielded target
 	if bot.bot_target != null:
 		if not is_instance_valid(bot.bot_target) or bot.bot_target.phase != FighterActor.Phase.GROUND or bot.bot_target.spawn_protect_t > 0.0:
 			bot.bot_target = null
-		elif bot.global_position.distance_to(bot.bot_target.global_position) > 40.0:
+		elif bot.global_position.distance_to(bot.bot_target.global_position) > 52.0:
 			bot.bot_target = null
 
 	# Ground Match Combat AI (Humanized Reaction + LOS + Token Cap + Turn Lag)
 	if refresh_target:
 		var best_enemy: FighterActor = null
-		var best_d: float = 34.0
+		var best_d: float = 46.0
 		for a in _actors:
 			if a == bot or a.phase != FighterActor.Phase.GROUND or a.spawn_protect_t > 0.0:
 				continue
@@ -683,7 +741,7 @@ func _compute_bot_ai(bot: FighterActor, delta: float, refresh_target: bool, spac
 		var desired_yaw: float = atan2(to_e.x, to_e.z)
 		# Rate-limited turn speed so moving sideways dodges shots naturally!
 		bot.yaw = lerp_angle(bot.yaw, desired_yaw, minf(1.0, delta * 3.1))
-		var desired_pitch: float = clampf((target.global_position.y - bot.global_position.y) / maxf(4.0, dist_e), -0.3, 0.3)
+		var desired_pitch: float = clampf((target.global_position.y - bot.global_position.y) / maxf(4.0, dist_e), -0.35, 0.35)
 		bot.aim_pitch = lerpf(bot.aim_pitch, desired_pitch, minf(1.0, delta * 3.5))
 
 		if bot.bot_think_t <= 0.0:
@@ -694,33 +752,77 @@ func _compute_bot_ai(bot: FighterActor, delta: float, refresh_target: bool, spac
 		var target_in_smoke: bool = _is_in_smoke(target.global_position)
 		var facing_ok: bool = absf(angle_difference(bot.yaw, desired_yaw)) < 0.36
 		var can_fire_now: bool = (bot.bot_react_t <= 0.0) and (bot.bot_pause_t <= 0.0) and facing_ok and (not target_in_smoke)
-		var in_range: bool = dist_e < (3.0 if bot_is_melee else 30.0)
+		var in_range: bool = dist_e < (3.0 if bot_is_melee else 38.0)
 		var want_fire: bool = can_fire_now and in_range
 		if want_fire and bot.fire_cd <= 0.0:
 			bot.bot_burst_shots += 1
 			if bot.bot_burst_shots >= (2 if bot_is_melee else 3):
 				bot.bot_burst_shots = 0
-				bot.bot_pause_t = randf_range(1.25, 2.15)
+				bot.bot_pause_t = randf_range(1.20, 2.05)
 				bot.bot_miss_bias = Vector2(randf_range(-0.16, 0.16), randf_range(-0.08, 0.14))
 
 		var move_fwd: float = 0.85 if dist_e > 12.0 else (-0.30 if dist_e < 5.5 and not bot_is_melee else 0.72)
 		return {"move": Vector2(bot.bot_strafe_dir * 0.60, move_fwd), "jump": want_jump, "fire": want_fire}
 
-	# Patrol or head inside Safe Zone
+	# Roam across Keraniganj POIs, seek Loot, enter Vehicles for long travel & stay in Safe Zone
 	var p2 := Vector2(bot.global_position.x, bot.global_position.z)
-	if p2.distance_to(_zone_center) > _zone_radius * 0.82:
-		bot.bot_goal = Vector3(_zone_center.x + randf_range(-16.0, 16.0), 0.0, _zone_center.y + randf_range(-16.0, 16.0))
-	elif bot.bot_think_t <= 0.0:
-		bot.bot_think_t = randf_range(2.5, 4.5)
-		bot.bot_goal = bot.global_position + Vector3(randf_range(-38.0, 38.0), 0.0, randf_range(-38.0, 38.0))
-		bot.bot_goal.x = clampf(bot.bot_goal.x, -KeraniganjMap.MAP_HALF + 16.0, KeraniganjMap.MAP_HALF - 16.0)
-		bot.bot_goal.z = clampf(bot.bot_goal.z, -KeraniganjMap.MAP_HALF + 16.0, KeraniganjMap.MAP_HALF - 16.0)
+	if p2.distance_to(_zone_center) > _zone_radius * 0.84:
+		var ang_z: float = randf_range(-PI, PI)
+		var rad_z: float = randf_range(8.0, maxf(18.0, _zone_radius * 0.45))
+		bot.bot_poi_goal = Vector3(_zone_center.x + cos(ang_z) * rad_z, 0.0, _zone_center.y + sin(ang_z) * rad_z)
+		bot.bot_roam_t = randf_range(14.0, 24.0)
+	elif bot.bot_roam_t <= 0.0 or bot.bot_poi_goal.length_squared() < 1.0 or bot.global_position.distance_to(bot.bot_poi_goal) < 20.0:
+		var poi: Dictionary = KeraniganjMap.POIS[(bot.actor_id + _frame_idx / 90 + randi()) % KeraniganjMap.POIS.size()]
+		var pp: Vector2 = poi["pos"] as Vector2
+		if pp.distance_to(_zone_center) > _zone_radius * 0.90:
+			pp = _zone_center + (pp - _zone_center).normalized() * maxf(12.0, _zone_radius * 0.55)
+		bot.bot_poi_goal = Vector3(pp.x + randf_range(-28.0, 28.0), 0.0, pp.y + randf_range(-28.0, 28.0))
+		bot.bot_poi_goal.x = clampf(bot.bot_poi_goal.x, -KeraniganjMap.MAP_HALF + 20.0, KeraniganjMap.MAP_HALF - 20.0)
+		bot.bot_poi_goal.z = clampf(bot.bot_poi_goal.z, -KeraniganjMap.MAP_HALF + 20.0, KeraniganjMap.MAP_HALF - 20.0)
+		bot.bot_roam_t = randf_range(18.0, 32.0)
 
+	# Check nearby unoccupied vehicle when traveling far (> 85m)
+	var dist_poi: float = bot.global_position.distance_to(bot.bot_poi_goal)
+	var nav_goal: Vector3 = bot.bot_poi_goal
+	if dist_poi > 85.0:
+		var best_v: VehicleActor = null
+		var best_vd: float = 28.0
+		for v in _vehicles:
+			if not is_instance_valid(v) or v.is_wreck or v.driver != null:
+				continue
+			var dv: float = bot.global_position.distance_to(v.global_position)
+			if dv < best_vd:
+				best_vd = dv
+				best_v = v
+		if best_v != null:
+			if best_vd < 3.6:
+				bot.enter_vehicle(best_v)
+				bot.bot_goal = bot.bot_poi_goal
+				bot.bot_roam_t = randf_range(14.0, 24.0)
+				return {"move": Vector2.ZERO, "jump": false, "fire": false}
+			nav_goal = best_v.global_position
+
+	# Also gravitate toward nearby gun/medkit/armor loot if still under-equipped
+	if nav_goal == bot.bot_poi_goal and (not bot.has_any_gun() or bot.armor < 50.0 or bot.hp < 100.0):
+		var best_lp := Vector3.ZERO
+		var best_ld: float = 22.0
+		for item in _map.loot_items:
+			if not bool(item.get("active", false)):
+				continue
+			var lp: Vector3 = item["pos"] as Vector3
+			var dl: float = bot.global_position.distance_to(lp)
+			if dl < best_ld:
+				best_ld = dl
+				best_lp = lp
+		if best_lp != Vector3.ZERO:
+			nav_goal = best_lp
+
+	bot.bot_goal = nav_goal
 	var dir_g: Vector3 = bot.bot_goal - bot.global_position
 	dir_g.y = 0.0
 	if dir_g.length_squared() > 2.0:
 		bot.yaw = lerp_angle(bot.yaw, atan2(dir_g.x, dir_g.z), minf(1.0, delta * 4.0))
-		return {"move": Vector2(0.0, 0.85), "jump": want_jump, "fire": false}
+		return {"move": Vector2(0.0, 0.90), "jump": want_jump, "fire": false}
 	return {"move": Vector2.ZERO, "jump": false, "fire": false}
 
 
@@ -788,7 +890,8 @@ func _check_loot_pickup(actor: FighterActor) -> void:
 					taken = true
 			elif ArmoryDB.weapons().has(kind):
 				var w_spec: Dictionary = ArmoryDB.get_weapon(kind)
-				if actor.is_player or (not actor.has_any_gun() and not bool(w_spec.get("melee", false))):
+				var bot_needs_gun: bool = (not actor.is_player) and (not bool(w_spec.get("melee", false))) and (not actor.has_any_gun() or actor.weapon_slots[1] == "")
+				if actor.is_player or bot_needs_gun:
 					var picked_lbl: String = actor.pickup_weapon(kind)
 					if actor.is_player and picked_lbl != "":
 						_hud.show_kill_feed("Picked up %s" % picked_lbl)
@@ -802,28 +905,39 @@ func _check_loot_pickup(actor: FighterActor) -> void:
 
 
 func _update_safe_zone(delta: float) -> void:
+	var sched: Array = ZONE_SCHEDULE[_zone_stage]
 	_zone_timer -= delta
 	if _zone_timer <= 0.0:
 		if not _zone_shrinking:
 			_zone_shrinking = true
-			_zone_timer = 18.0
+			_zone_start_c = _zone_center
+			_zone_start_r = _zone_radius
+			_zone_phase_dur = float(sched[1])
+			_zone_timer = _zone_phase_dur
+			if _player != null and _player.phase == FighterActor.Phase.GROUND:
+				_hud.show_kill_feed("SAFE ZONE %d/6 SHRINKING NOW!" % (_zone_stage + 1))
 		else:
+			_zone_center = _next_center
+			_zone_radius = _next_radius
+			_map.update_zone_visual(_zone_center, _zone_radius)
 			_zone_shrinking = false
-			_zone_stage = mini(_zone_stage + 1, 3)
-			_zone_timer = 26.0
-			var next_r_table := [220.0, 115.0, 52.0, 16.0]
-			_next_radius = next_r_table[_zone_stage]
-			_next_center = _zone_center + Vector2(randf_range(-42.0, 42.0), randf_range(-42.0, 42.0))
+			_zone_stage = mini(_zone_stage + 1, ZONE_SCHEDULE.size() - 1)
+			var next_sched: Array = ZONE_SCHEDULE[_zone_stage]
+			_zone_timer = float(next_sched[0])
+			_next_radius = float(next_sched[2])
+			var drift: float = clampf(_zone_radius * 0.25, 4.0, 52.0)
+			_next_center = (_zone_center + Vector2(randf_range(-drift, drift), randf_range(-drift, drift))).clamp(Vector2(-240.0, -240.0), Vector2(240.0, 240.0))
 
 	if _zone_shrinking:
-		_zone_center = _zone_center.lerp(_next_center, minf(1.0, delta * 0.25))
-		_zone_radius = lerpf(_zone_radius, _next_radius, minf(1.0, delta * 0.25))
+		var frac: float = clampf(1.0 - _zone_timer / maxf(0.5, _zone_phase_dur), 0.0, 1.0)
+		_zone_center = _zone_start_c.lerp(_next_center, frac)
+		_zone_radius = lerpf(_zone_start_r, _next_radius, frac)
 		_map.update_zone_visual(_zone_center, _zone_radius)
 
 	_storm_tick_t += delta
 	if _storm_tick_t >= 1.0:
 		_storm_tick_t = 0.0
-		var storm_dmg: float = 3.0 + float(_zone_stage) * 2.5
+		var storm_dmg: float = float(ZONE_SCHEDULE[_zone_stage][3])
 		for a in _actors:
 			if a.phase == FighterActor.Phase.GROUND:
 				var p2 := Vector2(a.global_position.x, a.global_position.z)
@@ -834,6 +948,8 @@ func _update_safe_zone(delta: float) -> void:
 func _update_camera(delta: float) -> void:
 	if _camera == null or _player == null:
 		return
+	var in_air: bool = _player.phase == FighterActor.Phase.PLANE or _player.phase == FighterActor.Phase.SKYDIVE or _player.phase == FighterActor.Phase.PARACHUTE
+	_camera.far = 540.0 if in_air else 335.0
 	var h_spd: float = Vector2(_player.velocity.x, _player.velocity.z).length()
 	var sc_fov: float = _player.get_effective_scope_fov() if _is_scoped else 58.0
 	var desired_fov: float = sc_fov if _is_scoped else (68.0 if _player.active_vehicle != null else (62.0 if h_spd > 4.0 else 58.0))
@@ -845,6 +961,7 @@ func _update_camera(delta: float) -> void:
 		var back_v := Vector3(-sin(y_v), 0.0, -cos(y_v))
 		var look_v: Vector3 = veh.global_position + Vector3(0.0, 1.35, 0.0)
 		var cam_v: Vector3 = look_v + back_v * 6.8 + Vector3(0.0, 2.55, 0.0)
+		cam_v.y = maxf(cam_v.y, KeraniganjMap.get_terrain_height(cam_v.x, cam_v.z) + 1.10)
 		_camera.global_position = _camera.global_position.lerp(cam_v, minf(1.0, delta * 12.0))
 		_camera.look_at(look_v, Vector3.UP)
 		return
@@ -875,7 +992,7 @@ func _update_camera(delta: float) -> void:
 	var cam_pivot: Vector3 = _player.global_position + Vector3(0.0, eye_h, 0.0) + right * shoulder_r
 	var shake_off := Vector3(0.0, _cam_kick * 0.06, 0.0) - aim_fwd * (_cam_kick * 0.14)
 	var raw_cam: Vector3 = cam_pivot - aim_fwd * dist_back + Vector3(0.0, 0.14, 0.0) + shake_off
-	raw_cam.y = maxf(0.35, raw_cam.y)
+	raw_cam.y = maxf(KeraniganjMap.get_terrain_height(raw_cam.x, raw_cam.z) + 0.45, raw_cam.y)
 
 	var space_st: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state
 	var qp := PhysicsRayQueryParameters3D.create(cam_pivot, raw_cam)
@@ -897,19 +1014,22 @@ func _update_hud_banner() -> void:
 		if a.phase != FighterActor.Phase.DEAD:
 			alive_cnt += 1
 
+	var el_i: int = mini(int(_match_elapsed), int(TOTAL_MATCH_SECONDS))
+	var mm_s: String = "%02d:%02d / 10:00" % [el_i / 60, el_i % 60]
 	var banner := ""
 	if _stage == MatchStage.WARMUP:
 		banner = "PRE-MATCH ISLAND · %02ds  (RUN / JUMP / SHOOT!)" % ceili(maxf(0.0, _warmup_timer))
 	elif _player.phase == FighterActor.Phase.PLANE:
 		banner = "CARGO PLANE OVER KERANIGANJ · TAP JUMP TO DROP"
 	elif _player.phase == FighterActor.Phase.SKYDIVE or _player.phase == FighterActor.Phase.PARACHUTE:
-		banner = "AIRDROP · ALTITUDE %dm" % int(maxf(0.0, _player.global_position.y))
+		var gh: float = KeraniganjMap.get_terrain_height(_player.global_position.x, _player.global_position.z)
+		banner = "AIRDROP · ALTITUDE %dm" % int(maxf(0.0, _player.global_position.y - gh))
 	elif _player.spawn_protect_t > 0.0:
-		banner = "LANDING SHIELD ACTIVE · %.1fs (GRAB LOOT!)" % _player.spawn_protect_t
+		banner = "%s · SHIELD %.1fs" % [mm_s, _player.spawn_protect_t]
 	elif _zone_shrinking:
-		banner = "ZONE SHRINKING · STAGE %d/4" % (_zone_stage + 1)
+		banner = "%s · SHRINK %d/6 · %02ds" % [mm_s, _zone_stage + 1, ceili(maxf(0.0, _zone_timer))]
 	else:
-		banner = "SAFE ZONE %d/4 · HOLD %02ds" % [_zone_stage + 1, ceili(maxf(0.0, _zone_timer))]
+		banner = "%s · ZONE %d/6 · %02ds" % [mm_s, _zone_stage + 1, ceili(maxf(0.0, _zone_timer))]
 
 	var p_pos: Vector3 = _plane_node.global_position if _plane_node != null else Vector3.ZERO
 	_hud.update_hud(_player, alive_cnt, banner, _player.phase, _zone_center, _zone_radius, _next_center, _next_radius, p_pos, _bots, _vehicles, _find_nearest_vehicle(4.8), _marker_active, _marker_pos)

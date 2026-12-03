@@ -4,9 +4,10 @@ extends Node3D
 const MAP_HALF := 380.0
 const WARMUP_CENTER := Vector3(0.0, 0.0, -520.0)
 const WARMUP_HALF := 30.0
+const WATER_LEVEL := -0.25
 
 const POIS := [
-	{"id": "arakul",      "name": "ARAKUL",      "sub": "Old Long Temple",         "pos": Vector2(-210.0, -195.0), "col": Color(1.00, 0.74, 0.28)},
+	{"id": "arakul",      "name": "ARAKUL",      "sub": "Hilltop Long Temple",     "pos": Vector2(-210.0, -195.0), "col": Color(1.00, 0.74, 0.28)},
 	{"id": "teghoria",    "name": "TEGHORIA",    "sub": "High School",             "pos": Vector2(-20.0, -55.0),   "col": Color(0.45, 0.88, 1.00)},
 	{"id": "bashundhara", "name": "BASHUNDHARA", "sub": "Modern City",             "pos": Vector2(205.0, -180.0),  "col": Color(0.36, 0.96, 0.70)},
 	{"id": "ainta",       "name": "AINTA",       "sub": "Lake · Sand · Kashful",   "pos": Vector2(185.0, 175.0),   "col": Color(0.98, 0.92, 0.56)},
@@ -20,7 +21,7 @@ const ROAD_SEGMENTS := [
 	[Vector2(205.0, -180.0),  Vector2(185.0, 68.0),    12.0, false],
 	[Vector2(-20.0, -55.0),   Vector2(-190.0, 165.0),  11.0, true],
 	[Vector2(-190.0, 165.0),  Vector2(55.0, 185.0),    10.5, true],
-	[Vector2(-210.0, -195.0), Vector2(-235.0, 125.0),  9.5,  true],
+	[Vector2(-210.0, -195.0), Vector2(-225.0, 130.0),  9.5,  true],
 	[Vector2(-20.0, -340.0),  Vector2(-20.0, 310.0),   11.5, false],
 	[Vector2(-325.0, -45.0),  Vector2(325.0, -45.0),   11.0, false],
 ]
@@ -42,17 +43,73 @@ var _cache: Dictionary = {}
 var _time: float = 0.0
 
 
+static func river_center_z(x: float) -> float:
+	return 48.0 + sin(x * 0.011) * 28.0
+
+
+static func _blend_plateau(h: float, p: Vector2, center: Vector2, flat_h: float, inner_r: float, outer_r: float) -> float:
+	var d: float = p.distance_to(center)
+	if d <= inner_r:
+		return flat_h
+	if d < outer_r:
+		var t: float = clampf((d - inner_r) / maxf(1.0, outer_r - inner_r), 0.0, 1.0)
+		var sm: float = t * t * (3.0 - 2.0 * t)
+		return lerpf(flat_h, h, sm)
+	return h
+
+
+static func get_terrain_height(x: float, z: float) -> float:
+	if z < -445.0:
+		return 0.0
+	var p := Vector2(x, z)
+	# Rolling hillsides + sightline-blocking ridges between POIs!
+	var h: float = 2.6 + sin(x * 0.016) * cos(z * 0.015) * 4.8 + sin((x + z) * 0.025) * 2.4
+	h += maxf(0.0, sin(x * 0.009 + 1.1) * cos(z * 0.012 - 0.5)) * 7.5
+	# Distinct Tactical Hill Ridges breaking cross-map visibility
+	h += 16.0 * exp(-p.distance_squared_to(Vector2(-115.0, -135.0)) / 3200.0)
+	h += 14.5 * exp(-p.distance_squared_to(Vector2(95.0, -140.0)) / 3000.0)
+	h += 17.5 * exp(-p.distance_squared_to(Vector2(-15.0, 225.0)) / 3800.0)
+	h += 12.0 * exp(-p.distance_squared_to(Vector2(280.0, -20.0)) / 2800.0)
+	h += 13.0 * exp(-p.distance_squared_to(Vector2(-290.0, -10.0)) / 2800.0)
+
+	# Winding Buriganga River Channel across South-Mid Island
+	var rz: float = river_center_z(x)
+	var rd: float = absf(z - rz)
+	if rd < 26.0:
+		var rf: float = clampf(rd / 26.0, 0.0, 1.0)
+		var smr: float = rf * rf * (3.0 - 2.0 * rf)
+		h = lerpf(-1.25, h, smr)
+
+	# Ainta Lake Sunken Basin
+	var lake_c := AINTA_LAKE_RECT.get_center()
+	var lnx: float = (x - lake_c.x) / (AINTA_LAKE_RECT.size.x * 0.55)
+	var lnz: float = (z - lake_c.y) / (AINTA_LAKE_RECT.size.y * 0.55)
+	var lr: float = sqrt(lnx * lnx + lnz * lnz)
+	if lr < 1.35:
+		var lf: float = clampf((lr - 0.65) / 0.70, 0.0, 1.0)
+		var sml: float = lf * lf * (3.0 - 2.0 * lf)
+		h = lerpf(-1.25, h, sml)
+
+	# Graded Flat Plateaus at 4 Built POIs (Arakul sits atop an 8.5m hill!)
+	h = _blend_plateau(h, p, Vector2(-210.0, -195.0), 8.5, 36.0, 74.0)
+	h = _blend_plateau(h, p, Vector2(-20.0, -55.0),   2.4, 40.0, 78.0)
+	h = _blend_plateau(h, p, Vector2(205.0, -180.0),  4.2, 58.0, 102.0)
+	h = _blend_plateau(h, p, Vector2(-190.0, 165.0),  2.6, 52.0, 92.0)
+	return h
+
+
 func _ready() -> void:
 	_build_sky_and_lighting()
 	_build_warmup_island()
 	_build_keraniganj_terrain()
+	_build_river_bridges()
 	_build_roads_network()
 	_build_arakul_temple()
 	_build_teghoria_school()
 	_build_bashundhara_city()
 	_build_ainta_lakeside_and_kashful()
 	_build_ekuria_mixed_broken_town()
-	_build_vegetation_and_grass()
+	_build_vegetation_and_hills_rocks()
 	_build_safe_zone_wall()
 	_populate_loot()
 	_build_bonfires()
@@ -68,7 +125,7 @@ func _process(delta: float) -> void:
 		if not bool(item.get("active", false)):
 			continue
 		var lp: Vector3 = item["pos"] as Vector3
-		if lp.distance_squared_to(player_focus_pos) > 3025.0:  # >55m skip CPU bob
+		if lp.distance_squared_to(player_focus_pos) > 3025.0:
 			continue
 		var vis: Node3D = item.get("node") as Node3D
 		if vis != null and is_instance_valid(vis):
@@ -85,7 +142,7 @@ func _process(delta: float) -> void:
 
 func update_zone_visual(center: Vector2, radius: float) -> void:
 	if _zone_ring != null:
-		_zone_ring.global_position = Vector3(center.x, 22.0, center.y)
+		_zone_ring.global_position = Vector3(center.x, 26.0, center.y)
 		_zone_ring.scale = Vector3(maxf(2.0, radius), 1.0, maxf(2.0, radius))
 
 
@@ -113,7 +170,7 @@ func spawn_cargo_plane() -> Node3D:
 func _build_sky_and_lighting() -> void:
 	var sky_mat := ProceduralSkyMaterial.new()
 	sky_mat.sky_top_color = Color(0.11, 0.32, 0.62)
-	sky_mat.sky_horizon_color = Color(0.88, 0.58, 0.36)
+	sky_mat.sky_horizon_color = Color(0.86, 0.58, 0.38)
 	sky_mat.sky_curve = 0.12
 	sky_mat.ground_bottom_color = Color(0.10, 0.14, 0.12)
 	sky_mat.ground_horizon_color = Color(0.56, 0.44, 0.32)
@@ -136,9 +193,11 @@ func _build_sky_and_lighting() -> void:
 	env.glow_intensity = 0.30
 	env.glow_bloom = 0.08
 	env.glow_hdr_threshold = 0.94
+	# Realistic BR atmospheric distance haze so distant cross-map compounds fade naturally like PUBG/FreeFire!
 	env.fog_enabled = true
-	env.fog_light_color = Color(0.76, 0.65, 0.54)
-	env.fog_density = 0.00095
+	env.fog_light_color = Color(0.76, 0.68, 0.58)
+	env.fog_sky_affect = 0.38
+	env.fog_density = 0.0044
 
 	var we := WorldEnvironment.new()
 	we.environment = env
@@ -194,307 +253,317 @@ func _build_warmup_island() -> void:
 
 
 func _build_keraniganj_terrain() -> void:
-	# 760m x 760m Keraniganj Island ground with procedural PBR grass/earth normal maps
+	# Real 3D Undulating Hill + Valley + River Basin Heightmap Mesh + ConcavePolygonShape3D Collider
+	var segs := 76
+	var span := MAP_HALF * 2.0 + 40.0
+	var x0 := -span * 0.5
+	var step := span / float(segs)
+
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+
+	var heights := []
+	heights.resize((segs + 1) * (segs + 1))
+	for gz in range(segs + 1):
+		for gx in range(segs + 1):
+			var wx: float = x0 + float(gx) * step
+			var wz: float = x0 + float(gz) * step
+			heights[gz * (segs + 1) + gx] = get_terrain_height(wx, wz)
+
+	for gz in range(segs):
+		for gx in range(segs):
+			var i00: int = gz * (segs + 1) + gx
+			var i10: int = i00 + 1
+			var i01: int = i00 + (segs + 1)
+			var i11: int = i01 + 1
+
+			var p00 := Vector3(x0 + float(gx) * step, heights[i00], x0 + float(gz) * step)
+			var p10 := Vector3(x0 + float(gx + 1) * step, heights[i10], x0 + float(gz) * step)
+			var p01 := Vector3(x0 + float(gx) * step, heights[i01], x0 + float(gz + 1) * step)
+			var p11 := Vector3(x0 + float(gx + 1) * step, heights[i11], x0 + float(gz + 1) * step)
+
+			var uv00 := Vector2(float(gx) * 0.65, float(gz) * 0.65)
+			var uv10 := Vector2(float(gx + 1) * 0.65, float(gz) * 0.65)
+			var uv01 := Vector2(float(gx) * 0.65, float(gz + 1) * 0.65)
+			var uv11 := Vector2(float(gx + 1) * 0.65, float(gz + 1) * 0.65)
+
+			var c00 := _terrain_vertex_color(p00)
+			var c10 := _terrain_vertex_color(p10)
+			var c01 := _terrain_vertex_color(p01)
+			var c11 := _terrain_vertex_color(p11)
+
+			st.set_color(c00); st.set_uv(uv00); st.add_vertex(p00)
+			st.set_color(c10); st.set_uv(uv10); st.add_vertex(p10)
+			st.set_color(c01); st.set_uv(uv01); st.add_vertex(p01)
+
+			st.set_color(c10); st.set_uv(uv10); st.add_vertex(p10)
+			st.set_color(c11); st.set_uv(uv11); st.add_vertex(p11)
+			st.set_color(c01); st.set_uv(uv01); st.add_vertex(p01)
+
+	st.generate_normals()
+	var terrain_mesh: ArrayMesh = st.commit()
+
 	var g_pair := _make_pbr_tex_pair("ground", 256)
 	var ground_mat := StandardMaterial3D.new()
+	ground_mat.vertex_color_use_as_albedo = true
 	ground_mat.albedo_texture = g_pair["albedo"]
 	ground_mat.normal_enabled = true
 	ground_mat.normal_texture = g_pair["normal"]
-	ground_mat.normal_scale = 0.65
+	ground_mat.normal_scale = 0.72
 	ground_mat.roughness = 0.90
-	ground_mat.uv1_scale = Vector3(72.0, 72.0, 1.0)
 	ground_mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
-	_make_static_box(Vector3(0.0, -0.5, 0.0), Vector3(MAP_HALF * 2.0 + 36.0, 1.0, MAP_HALF * 2.0 + 36.0), ground_mat)
 
-	# Perimeter ocean / Buriganga river ring outside the 760m island
+	var t_sb := StaticBody3D.new()
+	t_sb.name = "KeraniganjTerrain"
+	var t_mi := MeshInstance3D.new()
+	t_mi.mesh = terrain_mesh
+	t_mi.material_override = ground_mat
+	t_sb.add_child(t_mi)
+
+	var t_cs := CollisionShape3D.new()
+	t_cs.shape = terrain_mesh.create_trimesh_shape()
+	t_sb.add_child(t_cs)
+	add_child(t_sb)
+
+	# Continuous Water Plane across Buriganga Winding River Channel & Ainta Lake!
 	_river_mat = StandardMaterial3D.new()
-	_river_mat.albedo_color = Color(0.08, 0.34, 0.50)
-	_river_mat.roughness = 0.09
-	_river_mat.metallic = 0.45
+	_river_mat.albedo_color = Color(0.08, 0.36, 0.54, 0.88)
+	_river_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_river_mat.roughness = 0.08
+	_river_mat.metallic = 0.48
 	_river_mat.normal_enabled = true
 	_river_mat.normal_texture = _make_water_normal_tex(256)
-	_river_mat.normal_scale = 0.42
-	_river_mat.uv1_scale = Vector3(26.0, 12.0, 1.0)
+	_river_mat.normal_scale = 0.45
+	_river_mat.uv1_scale = Vector3(36.0, 36.0, 1.0)
 	_river_mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
-	_make_visual_box(Vector3(0.0, -0.14, MAP_HALF + 32.0), Vector3(MAP_HALF * 2.4, 0.1, 68.0), _river_mat)
+	_make_visual_box(Vector3(0.0, WATER_LEVEL, 60.0), Vector3(MAP_HALF * 2.1, 0.06, 480.0), _river_mat)
 
-	var b_h := 8.0
+	var b_h := 24.0
 	_make_invisible_wall(Vector3(0.0, b_h * 0.5, -MAP_HALF), Vector3(MAP_HALF * 2.0, b_h, 2.5))
 	_make_invisible_wall(Vector3(0.0, b_h * 0.5, MAP_HALF), Vector3(MAP_HALF * 2.0, b_h, 2.5))
 	_make_invisible_wall(Vector3(-MAP_HALF, b_h * 0.5, 0.0), Vector3(2.5, b_h, MAP_HALF * 2.0))
 	_make_invisible_wall(Vector3(MAP_HALF, b_h * 0.5, 0.0), Vector3(2.5, b_h, MAP_HALF * 2.0))
 
 
-func _build_roads_network() -> void:
-	var asp_pair := _make_pbr_tex_pair("tarmac", 256)
-	var clean_road_mat := StandardMaterial3D.new()
-	clean_road_mat.albedo_texture = asp_pair["albedo"]
-	clean_road_mat.albedo_color = Color(0.66, 0.68, 0.72)
-	clean_road_mat.normal_enabled = true
-	clean_road_mat.normal_texture = asp_pair["normal"]
-	clean_road_mat.normal_scale = 0.45
-	clean_road_mat.roughness = 0.76
-	clean_road_mat.uv1_scale = Vector3(4.0, 18.0, 1.0)
+func _terrain_vertex_color(p: Vector3) -> Color:
+	var rz: float = river_center_z(p.x)
+	var rd: float = absf(p.z - rz)
+	if p.y < 0.35 or rd < 22.0 or AINTA_LAKE_RECT.grow(20.0).has_point(Vector2(p.x, p.z)):
+		return Color(1.38, 1.18, 0.72)  # Warm golden sandy shore / bank tint
+	if p.y > 10.5:
+		return Color(0.82, 0.86, 0.74)  # Elevated rocky hillside grass
+	return Color(0.95, 1.05, 0.90)      # Lush Keraniganj valley field
 
-	var broken_road_mat := _mat(Color(0.32, 0.27, 0.24), 0.94, 0.0)
+
+func _build_river_bridges() -> void:
+	# Crossable Concrete & Steel Bridges over Winding Buriganga River!
+	var deck_mat := _mat(Color(0.32, 0.34, 0.38), 0.75, 0.15)
+	var rail_mat := _mat(Color(0.82, 0.56, 0.16), 0.45, 0.55)
+	for bx in [-125.0, -20.0, 168.0]:
+		var bz: float = river_center_z(bx)
+		var deck_y: float = 1.65
+		_make_static_box(Vector3(bx, deck_y, bz), Vector3(13.0, 0.42, 46.0), deck_mat)
+		_make_static_box(Vector3(bx - 6.1, deck_y + 0.7, bz), Vector3(0.45, 1.1, 46.0), rail_mat)
+		_make_static_box(Vector3(bx + 6.1, deck_y + 0.7, bz), Vector3(0.45, 1.1, 46.0), rail_mat)
+		# Gentle Ramps onto bridge ends
+		var south_h: float = maxf(0.2, get_terrain_height(bx, bz + 25.0))
+		var north_h: float = maxf(0.2, get_terrain_height(bx, bz - 25.0))
+		var r_s := StaticBody3D.new()
+		r_s.position = Vector3(bx, (deck_y + south_h) * 0.5, bz + 25.0)
+		r_s.rotation.x = atan2(deck_y - south_h, 6.0)
+		var cs_s := CollisionShape3D.new(); var bs_s := BoxShape3D.new(); bs_s.size = Vector3(13.0, 0.4, 8.0); cs_s.shape = bs_s; r_s.add_child(cs_s)
+		var mi_s := MeshInstance3D.new(); var bm_s := BoxMesh.new(); bm_s.size = Vector3(13.0, 0.4, 8.0); mi_s.mesh = bm_s; mi_s.material_override = deck_mat; r_s.add_child(mi_s)
+		add_child(r_s)
+
+		var r_n := StaticBody3D.new()
+		r_n.position = Vector3(bx, (deck_y + north_h) * 0.5, bz - 25.0)
+		r_n.rotation.x = -atan2(deck_y - north_h, 6.0)
+		var cs_n := CollisionShape3D.new(); var bs_n := BoxShape3D.new(); bs_n.size = Vector3(13.0, 0.4, 8.0); cs_n.shape = bs_n; r_n.add_child(cs_n)
+		var mi_n := MeshInstance3D.new(); var bm_n := BoxMesh.new(); bm_n.size = Vector3(13.0, 0.4, 8.0); mi_n.mesh = bm_n; mi_n.material_override = deck_mat; r_n.add_child(mi_n)
+		add_child(r_n)
+
+
+func _build_roads_network() -> void:
+	var clean_road_mat := _mat(Color(0.22, 0.24, 0.27), 0.78, 0.05)
+	var broken_road_mat := _mat(Color(0.34, 0.28, 0.23), 0.94, 0.0)
 	var stripe_mat := _mat(Color(0.92, 0.78, 0.26), 0.68, 0.0)
-	var rubble_mat := _mat(Color(0.46, 0.34, 0.26), 0.92, 0.0)
 
 	for seg in ROAD_SEGMENTS:
 		var a: Vector2 = seg[0] as Vector2
 		var b: Vector2 = seg[1] as Vector2
 		var w: float = float(seg[2])
 		var is_broken: bool = bool(seg[3])
-		var mid: Vector2 = (a + b) * 0.5
-		var diff: Vector2 = b - a
-		var length: float = diff.length()
-		var ang: float = atan2(diff.x, diff.y)
-		var rnode := Node3D.new()
-		rnode.position = Vector3(mid.x, 0.015, mid.y)
-		rnode.rotation.y = ang
-		add_child(rnode)
+		var total_len: float = a.distance_to(b)
+		var chunks: int = maxi(4, int(ceil(total_len / 18.0)))
+		var ang: float = atan2(b.x - a.x, b.y - a.y)
+		for ci in chunks:
+			var f0: float = float(ci) / float(chunks)
+			var f1: float = float(ci + 1) / float(chunks)
+			var p0: Vector2 = a.lerp(b, f0)
+			var p1: Vector2 = a.lerp(b, f1)
+			var mid: Vector2 = (p0 + p1) * 0.5
+			# Skip road chunk directly over deep river water (bridges handle crossings!)
+			if absf(mid.y - river_center_z(mid.x)) < 19.0:
+				continue
+			var h0: float = get_terrain_height(p0.x, p0.y)
+			var h1: float = get_terrain_height(p1.x, p1.y)
+			var h_mid: float = maxf(0.15, (h0 + h1) * 0.5)
+			var c_len: float = p0.distance_to(p1) + 0.6
+			var slope: float = atan2(h0 - h1, maxf(1.0, p0.distance_to(p1)))
 
-		var mi := MeshInstance3D.new()
-		var bm := BoxMesh.new()
-		bm.size = Vector3(w, 0.03, length)
-		mi.mesh = bm
-		mi.material_override = broken_road_mat if is_broken else clean_road_mat
-		rnode.add_child(mi)
+			var rn := Node3D.new()
+			rn.position = Vector3(mid.x, h_mid + 0.07, mid.y)
+			rn.rotation.y = ang
+			rn.rotation.x = slope
+			add_child(rn)
 
-		if not is_broken:
-			var sm := MeshInstance3D.new()
-			var sb := BoxMesh.new()
-			sb.size = Vector3(0.28, 0.04, length * 0.96)
-			sm.mesh = sb
-			sm.material_override = stripe_mat
-			rnode.add_child(sm)
-		else:
-			# Cracked broken Ekuria brick/pothole patches along outdated road
-			var steps: int = maxi(4, int(length / 24.0))
-			for s_i in steps:
-				var z_off: float = -length * 0.44 + float(s_i) * (length * 0.88 / float(steps))
-				var patch := MeshInstance3D.new()
-				var pb := BoxMesh.new()
-				pb.size = Vector3(randf_range(2.2, 4.6), 0.05, randf_range(2.8, 5.2))
-				patch.mesh = pb
-				patch.position = Vector3(randf_range(-w * 0.25, w * 0.25), 0.015, z_off)
-				patch.rotation.y = randf_range(-0.4, 0.4)
-				patch.material_override = rubble_mat
-				rnode.add_child(patch)
+			var mi := MeshInstance3D.new()
+			var bm := BoxMesh.new(); bm.size = Vector3(w, 0.06, c_len)
+			mi.mesh = bm
+			mi.material_override = broken_road_mat if is_broken else clean_road_mat
+			rn.add_child(mi)
+
+			if not is_broken:
+				var sm := MeshInstance3D.new()
+				var sb := BoxMesh.new(); sb.size = Vector3(0.28, 0.08, c_len * 0.72)
+				sm.mesh = sb; sm.material_override = stripe_mat
+				rn.add_child(sm)
 
 
 func _build_arakul_temple() -> void:
-	# POINT 1: ARAKUL - Old Long Temple (-210, 0, -195)
-	var center := Vector3(-210.0, 0.0, -195.0)
+	# POINT 1: ARAKUL - Hilltop Old Long Temple (-210, 8.5, -195)
+	var gy: float = get_terrain_height(-210.0, -195.0)
+	var center := Vector3(-210.0, gy, -195.0)
 	var stone_mat := _mat(Color(0.56, 0.48, 0.40), 0.88, 0.05)
 	var brick_mat := _mat(Color(0.62, 0.28, 0.20), 0.86, 0.04)
-	var gold_mat := _mat(Color(0.92, 0.72, 0.22), 0.30, 0.80)
-	var floor_mat := _mat(Color(0.46, 0.42, 0.36), 0.85, 0.05)
 
-	# Stepped Stone Courtyard Plinth
-	_make_static_box(center + Vector3(0.0, 0.16, 0.0), Vector3(44.0, 0.32, 34.0), stone_mat)
-	_make_visual_box(center + Vector3(0.0, 0.34, 0.0), Vector3(38.0, 0.05, 28.0), floor_mat)
+	# Courtyard Stone Plinth + Real Sketchfab Temple GLB
+	_make_static_box(center + Vector3(0.0, 0.16, 0.0), Vector3(46.0, 0.32, 36.0), stone_mat)
+	_spawn_world_prop("res://assets/models/world/temple.glb", center + Vector3(11.0, 0.32, -6.0), 0.0, 15.0, true)
 
-	# OLD LONG TEMPLE HALL (32m long navigable pillared temple hall + Inner Sanctum!)
-	var hall_c := center + Vector3(0.0, 0.34, -4.0)
-	_make_static_box(hall_c + Vector3(0.0, 4.3, 0.0), Vector3(32.0, 0.55, 11.5), brick_mat) # Long Temple Roof
-	_make_static_box(hall_c + Vector3(0.0, 5.2, 0.0), Vector3(28.0, 1.2, 9.0), stone_mat) # Stepped cornice
+	# Old Long Navigable Pillared Temple Hall (30m wide walk-through colonnade!)
+	var hall_c := center + Vector3(-5.0, 0.32, -5.0)
+	_make_static_box(hall_c + Vector3(0.0, 4.2, 0.0), Vector3(26.0, 0.55, 10.5), brick_mat)
+	for px in [-11.0, -5.5, 0.0, 5.5, 11.0]:
+		_make_static_box(hall_c + Vector3(px, 2.1, 4.4), Vector3(0.9, 4.2, 0.9), stone_mat)
+		_make_static_box(hall_c + Vector3(px, 2.1, -4.4), Vector3(0.9, 4.2, 0.9), stone_mat)
+	_make_static_box(center + Vector3(-5.0, 2.4, 15.5), Vector3(1.5, 4.8, 1.5), brick_mat)
+	_make_static_box(center + Vector3(5.0, 2.4, 15.5), Vector3(1.5, 4.8, 1.5), brick_mat)
+	_make_static_box(center + Vector3(0.0, 4.8, 15.5), Vector3(12.5, 1.2, 1.8), stone_mat)
 
-	# Carved Shikhara Temple Tower Spire over East Sanctum
-	for tier in range(4):
-		var ts: float = 8.4 - float(tier) * 1.8
-		_make_static_box(hall_c + Vector3(9.5, 6.4 + float(tier) * 1.45, 0.0), Vector3(ts, 1.45, ts), brick_mat if tier % 2 == 0 else stone_mat)
-	_make_visual_box(hall_c + Vector3(9.5, 12.6, 0.0), Vector3(0.55, 2.2, 0.55), gold_mat) # Brass Kalash Spire
-
-	# Navigable Colonnade Pillars along front & back of the Old Long Temple (walk inside & fight!)
-	for px in [-14.0, -9.5, -5.0, -0.5, 4.0, 8.5, 13.0]:
-		_make_static_box(hall_c + Vector3(px, 2.1, 4.8), Vector3(0.95, 4.2, 0.95), stone_mat)
-		_make_static_box(hall_c + Vector3(px, 2.1, -4.8), Vector3(0.95, 4.2, 0.95), stone_mat)
-	# Back Sanctum Walls (with doorway gaps for flanking!)
-	_make_static_box(hall_c + Vector3(14.5, 2.1, 0.0), Vector3(0.8, 4.2, 9.6), brick_mat)
-	_make_static_box(hall_c + Vector3(-14.5, 2.1, 0.0), Vector3(0.8, 4.2, 4.0), brick_mat)
-
-	# Courtyard Archway Entrance Gate + Perimeter Boundary Shrine Walls
-	_make_static_box(center + Vector3(-5.0, 2.4, 15.0), Vector3(1.6, 4.8, 1.6), brick_mat)
-	_make_static_box(center + Vector3(5.0, 2.4, 15.0), Vector3(1.6, 4.8, 1.6), brick_mat)
-	_make_static_box(center + Vector3(0.0, 4.8, 15.0), Vector3(13.0, 1.4, 2.0), stone_mat)
-	_make_static_box(center + Vector3(-21.0, 1.4, 0.0), Vector3(0.9, 2.8, 32.0), stone_mat)
-	_make_static_box(center + Vector3(21.0, 1.4, 0.0), Vector3(0.9, 2.8, 32.0), stone_mat)
-
-	# Ancient Temple Pond & Props
-	_spawn_world_prop("res://assets/models/props/sandbag.glb", center + Vector3(-10.0, 0.34, 9.0), 0.3, 4.2, true)
-	_spawn_world_prop("res://assets/models/props/crate.glb", center + Vector3(11.0, 0.34, 8.5), -0.4, 2.0, true)
-	_spawn_tree("res://assets/models/world/leafy_tree.glb", center + Vector3(-27.0, 0.0, 12.0), 0.4, 10.5)
-	_spawn_tree("res://assets/models/world/leafy_tree.glb", center + Vector3(26.0, 0.0, -14.0), 1.7, 9.8)
+	_spawn_world_prop("res://assets/models/props/sandbag.glb", center + Vector3(-11.0, 0.32, 8.5), 0.3, 4.2, true)
+	_spawn_world_prop("res://assets/models/props/crate.glb", center + Vector3(8.0, 0.32, 9.0), -0.4, 2.0, true)
+	_spawn_tree("res://assets/models/world/leafy_tree.glb", Vector3(-238.0, get_terrain_height(-238.0, -182.0), -182.0), 0.4, 11.0)
+	_spawn_tree("res://assets/models/world/leafy_tree.glb", Vector3(-182.0, get_terrain_height(-182.0, -212.0), -212.0), 1.7, 10.5)
 
 	drop_targets.append(center + Vector3(0.0, 0.0, 10.0))
-	for off in [Vector3(0.0, 0.7, -4.0), Vector3(9.5, 0.7, -4.0), Vector3(-9.5, 0.7, -4.0), Vector3(-6.0, 0.7, 9.0), Vector3(8.0, 0.7, 8.0), Vector3(0.0, 0.7, 19.0)]:
+	for off in [Vector3(-10.0, 0.7, -5.0), Vector3(0.0, 0.7, -5.0), Vector3(11.0, 0.7, 4.0), Vector3(-6.0, 0.7, 9.0), Vector3(8.0, 0.7, 8.0), Vector3(0.0, 0.7, 19.0)]:
 		loot_spawn_points.append(center + off)
 
 
 func _build_teghoria_school() -> void:
-	# POINT 2: TEGHORIA - High School (-20, 0, -55)
-	var center := Vector3(-20.0, 0.0, -55.0)
+	# POINT 2: TEGHORIA - High School (-20, 2.4, -55)
+	var gy: float = get_terrain_height(-20.0, -55.0)
+	var center := Vector3(-20.0, gy, -55.0)
 	var cream_mat := _mat(Color(0.90, 0.84, 0.70), 0.78, 0.02)
 	var red_brick := _mat(Color(0.68, 0.24, 0.18), 0.85, 0.02)
 	var tin_roof := _mat(Color(0.18, 0.36, 0.24), 0.48, 0.42)
-	var door_mat := _mat(Color(0.16, 0.42, 0.68), 0.65, 0.05)
 	var lawn_mat := _mat(Color(0.18, 0.46, 0.20), 0.90, 0.0)
 	var chalk_mat := _mat(Color(0.95, 0.95, 0.92), 0.85, 0.0)
 
-	# Main Long Two-Story Classroom Wing + Verandah Corridor (40m wide)
-	var bpos := center + Vector3(0.0, 0.0, -16.0)
-	_make_static_box(bpos + Vector3(0.0, 0.15, 0.0), Vector3(42.0, 0.30, 14.0), cream_mat)
-	_make_static_box(bpos + Vector3(0.0, 3.6, -2.5), Vector3(40.0, 7.0, 7.2), cream_mat) # Classrooms block
-	_make_static_box(bpos + Vector3(0.0, 3.8, 3.8), Vector3(40.5, 0.45, 5.2), cream_mat) # Verandah 2F balcony slab
-	_make_static_box(bpos + Vector3(0.0, 7.3, 0.4), Vector3(42.0, 0.65, 13.8), tin_roof) # Green school roof
-	# Verandah Pillars & School Doors
-	for vx in [-18.0, -12.0, -6.0, 0.0, 6.0, 12.0, 18.0]:
-		_make_static_box(bpos + Vector3(vx, 2.0, 5.6), Vector3(0.75, 4.0, 0.75), red_brick)
-	for dx in [-14.0, -4.5, 4.5, 14.0]:
-		_make_visual_box(bpos + Vector3(dx, 1.5, 1.15), Vector3(1.5, 2.4, 0.16), door_mat)
-		_make_visual_box(bpos + Vector3(dx, 5.0, 1.15), Vector3(1.5, 2.4, 0.16), door_mat)
+	# Real Sketchfab School Wing + Long Navigable Bangladeshi School Corridor Wing!
+	_spawn_world_prop("res://assets/models/world/school.glb", center + Vector3(0.0, 0.0, -18.0), 0.0, 34.0, true)
+	var wing := center + Vector3(-21.0, 0.0, 0.0)
+	_make_static_box(wing + Vector3(0.0, 2.2, 0.0), Vector3(9.0, 4.4, 22.0), cream_mat)
+	_make_static_box(wing + Vector3(0.0, 4.6, 0.0), Vector3(10.0, 0.5, 23.0), tin_roof)
+	for vz in [-8.0, -2.5, 3.0, 8.5]:
+		_make_static_box(wing + Vector3(5.2, 2.0, vz), Vector3(0.7, 4.0, 0.7), red_brick)
 
-	# Side Science Lab Wing (L-Shape Campus)
-	_make_static_box(center + Vector3(-16.0, 2.2, 2.0), Vector3(9.5, 4.4, 20.0), red_brick)
-	_make_static_box(center + Vector3(-16.0, 4.6, 2.0), Vector3(10.5, 0.5, 21.0), tin_roof)
-
-	# High School Assembly Field / Football Playground + Goalposts + Flagpole
-	var field_c := center + Vector3(6.0, 0.02, 10.0)
+	# School Assembly Football Playground + Goalposts + Flagpole
+	var field_c := center + Vector3(6.0, 0.03, 9.0)
 	_make_visual_box(field_c, Vector3(32.0, 0.04, 22.0), lawn_mat)
 	_make_visual_box(field_c + Vector3(0.0, 0.03, 0.0), Vector3(0.22, 0.02, 21.5), chalk_mat)
 	for gx in [-14.5, 14.5]:
 		_make_static_box(field_c + Vector3(gx, 1.3, -2.5), Vector3(0.25, 2.6, 0.25), chalk_mat)
 		_make_static_box(field_c + Vector3(gx, 1.3, 2.5), Vector3(0.25, 2.6, 0.25), chalk_mat)
 		_make_static_box(field_c + Vector3(gx, 2.6, 0.0), Vector3(0.25, 0.25, 5.2), chalk_mat)
-	_make_static_box(center + Vector3(-4.0, 3.2, -3.5), Vector3(0.18, 6.4, 0.18), chalk_mat) # School Flagpole
+	_make_static_box(center + Vector3(-4.0, 3.2, -3.5), Vector3(0.18, 6.4, 0.18), chalk_mat)
 
-	# Campus Boundary Wall
 	_make_static_box(center + Vector3(-14.0, 1.2, 25.0), Vector3(22.0, 2.4, 0.7), red_brick)
 	_make_static_box(center + Vector3(16.0, 1.2, 25.0), Vector3(18.0, 2.4, 0.7), red_brick)
-
-	_spawn_world_prop("res://assets/models/props/sandbag.glb", center + Vector3(10.0, 0.0, -3.0), 0.2, 4.2, true)
+	_spawn_world_prop("res://assets/models/props/sandbag.glb", center + Vector3(11.0, 0.0, -3.0), 0.2, 4.2, true)
 	_spawn_world_prop("res://assets/models/props/airdrop.glb", center + Vector3(22.0, 0.0, 14.0), 0.5, 1.8, true)
 
 	drop_targets.append(center + Vector3(4.0, 0.0, 4.0))
-	for off in [Vector3(-10.0, 0.55, -13.0), Vector3(0.0, 0.55, -13.0), Vector3(12.0, 0.55, -13.0), Vector3(-10.0, 0.35, 3.0), Vector3(8.0, 0.35, 12.0), Vector3(21.0, 0.35, -4.0)]:
+	for off in [Vector3(-12.0, 0.4, -8.0), Vector3(0.0, 0.4, -8.0), Vector3(12.0, 0.4, -8.0), Vector3(-13.0, 0.4, 3.0), Vector3(8.0, 0.4, 12.0), Vector3(21.0, 0.4, -4.0)]:
 		loot_spawn_points.append(center + off)
 
 
 func _build_bashundhara_city() -> void:
-	# POINT 3: BASHUNDHARA - Modern City (205, 0, -180)
-	var center := Vector3(205.0, 0.0, -180.0)
+	# POINT 3: BASHUNDHARA - Modern City (205, 4.2, -180)
+	var gy: float = get_terrain_height(205.0, -180.0)
+	var center := Vector3(205.0, gy, -180.0)
 	var plaza_mat := _mat(Color(0.24, 0.26, 0.30), 0.72, 0.12)
-	var tower_mat := _mat(Color(0.76, 0.80, 0.86), 0.35, 0.25)
-	var glass_mat := _mat(Color(0.14, 0.46, 0.72), 0.12, 0.65)
-	var accent_mat := _mat(Color(0.12, 0.74, 0.95), 0.25, 0.5)
+	_make_visual_box(center + Vector3(0.0, 0.02, 0.0), Vector3(112.0, 0.04, 112.0), plaza_mat)
 
-	_make_visual_box(center + Vector3(0.0, 0.02, 0.0), Vector3(115.0, 0.04, 115.0), plaza_mat)
+	# Real Sketchfab Apartment Towers + Town Buildings!
+	_spawn_world_prop("res://assets/models/world/house_modern.glb", center + Vector3(-34.0, 0.0, -32.0), 0.0, 22.0, true)
+	_spawn_world_prop("res://assets/models/world/house_modern.glb", center + Vector3(34.0, 0.0, -30.0), PI, 22.0, true)
+	_spawn_world_prop("res://assets/models/world/town_bldg.glb",    center + Vector3(-30.0, 0.0, 26.0), 0.0, 16.0, true)
+	_spawn_world_prop("res://assets/models/world/town_corner.glb",  center + Vector3(30.0, 0.0, 28.0), -PI * 0.5, 15.0, true)
+	_spawn_world_prop("res://assets/models/world/house_modern.glb", center + Vector3(0.0, 0.0, 38.0), PI * 0.5, 22.0, true)
 
-	# Modern Skyscraper / Commercial Towers + Existing Urban GLBs
-	var bldgs := [
-		["res://assets/models/world/town_bldg.glb",   center + Vector3(-28.0, 0.0, -26.0), 0.0,      16.0],
-		["res://assets/models/world/town_corner.glb", center + Vector3(28.0, 0.0, -24.0),  PI * 0.5, 15.0],
-		["res://assets/models/world/town_bldg.glb",   center + Vector3(-30.0, 0.0, 26.0),  PI,       16.0],
-		["res://assets/models/world/town_corner.glb", center + Vector3(30.0, 0.0, 28.0),   -PI*0.5,  15.0],
-	]
-	for b in bldgs:
-		_spawn_world_prop(b[0], b[1], b[2], b[3], true)
-
-	# Sleek High-Rise Glass & Steel Corporate Blocks (with ground-floor cover)
-	for tp in [center + Vector3(0.0, 0.0, -34.0), center + Vector3(-42.0, 0.0, 0.0), center + Vector3(42.0, 0.0, 2.0)]:
-		_make_static_box(tp + Vector3(0.0, 9.0, 0.0), Vector3(14.0, 18.0, 12.0), tower_mat)
-		_make_visual_box(tp + Vector3(0.0, 9.5, 0.0), Vector3(14.2, 14.0, 9.5), glass_mat)
-		_make_visual_box(tp + Vector3(0.0, 18.1, 0.0), Vector3(14.6, 0.5, 12.6), accent_mat)
-
-	_spawn_world_prop("res://assets/models/props/container.glb", center + Vector3(4.0, 0.0, 22.0), 0.0, 6.2, true)
+	_spawn_world_prop("res://assets/models/props/container.glb", center + Vector3(4.0, 0.0, 16.0), 0.0, 6.2, true)
 	_spawn_world_prop("res://assets/models/props/airdrop.glb", center + Vector3(0.0, 0.0, 0.0), 0.4, 2.0, true)
 
 	drop_targets.append(center)
-	for off in [Vector3(-18.0, 0.35, -12.0), Vector3(18.0, 0.35, -14.0), Vector3(-20.0, 0.35, 16.0), Vector3(20.0, 0.35, 18.0), Vector3(0.0, 0.35, 3.0), Vector3(32.0, 0.35, 0.0), Vector3(-32.0, 0.35, 2.0)]:
+	for off in [Vector3(-18.0, 0.4, -12.0), Vector3(18.0, 0.4, -14.0), Vector3(-20.0, 0.4, 16.0), Vector3(20.0, 0.4, 18.0), Vector3(0.0, 0.4, 3.0), Vector3(32.0, 0.4, 0.0), Vector3(-32.0, 0.4, 2.0)]:
 		loot_spawn_points.append(center + off)
 
 
 func _build_ainta_lakeside_and_kashful() -> void:
-	# POINT 4: AINTA - Lake Side, Sandy Beach & Open Fields with Tall White Kashful Grass (185, 0, 175)
-	var center := Vector3(185.0, 0.0, 175.0)
-	var sand_pair := _make_pbr_tex_pair("ground", 256)
-	var sand_mat := StandardMaterial3D.new()
-	sand_mat.albedo_texture = sand_pair["albedo"]
-	sand_mat.albedo_color = Color(0.96, 0.84, 0.58)
-	sand_mat.normal_enabled = true
-	sand_mat.normal_texture = sand_pair["normal"]
-	sand_mat.normal_scale = 0.50
-	sand_mat.roughness = 0.90
-	sand_mat.uv1_scale = Vector3(28.0, 24.0, 1.0)
-
-	# Wide Golden Sandy Shore Apron around Lake
-	_make_visual_box(center + Vector3(-4.0, 0.015, 0.0), Vector3(185.0, 0.04, 152.0), sand_mat)
-
-	# Shimmering Ainta Lake Water Surface
-	var lake_pos := Vector3(AINTA_LAKE_RECT.get_center().x, 0.05, AINTA_LAKE_RECT.get_center().y)
-	_make_visual_box(lake_pos, Vector3(AINTA_LAKE_RECT.size.x, 0.05, AINTA_LAKE_RECT.size.y), _river_mat)
-
-	# Wooden Boat Ghat / Pier extending over Ainta Lake
+	# POINT 4: AINTA - Lake Side, Sand & Open Fields with Tall White Kashful Grass (185, y, 175)
 	var wood_mat := _mat(Color(0.46, 0.30, 0.16), 0.85, 0.02)
-	_make_static_box(Vector3(106.0, 0.24, 165.0), Vector3(26.0, 0.24, 4.2), wood_mat)
-	for px in [95.0, 102.0, 109.0, 117.0]:
-		_make_static_box(Vector3(px, 0.5, 163.1), Vector3(0.28, 1.0, 0.28), wood_mat)
-		_make_static_box(Vector3(px, 0.5, 166.9), Vector3(0.28, 1.0, 0.28), wood_mat)
+	var pier_y: float = maxf(WATER_LEVEL + 0.5, get_terrain_height(92.0, 165.0))
+	_make_static_box(Vector3(106.0, pier_y, 165.0), Vector3(28.0, 0.24, 4.2), wood_mat)
 
-	# Riverside Natural Boulders & Boats/Crates
-	var rock_mat := _mat(Color(0.48, 0.46, 0.44), 0.88, 0.05)
-	for r_off in [Vector3(-82.0, 0.6, -24.0), Vector3(-68.0, 0.8, 36.0), Vector3(-96.0, 0.7, 52.0), Vector3(48.0, 0.7, -64.0), Vector3(12.0, 0.9, 68.0)]:
-		var rb := MeshInstance3D.new()
-		var sm := SphereMesh.new()
-		sm.radius = 1.65; sm.height = 1.4
-		rb.mesh = sm
-		rb.material_override = rock_mat
-		var rsb := StaticBody3D.new()
-		rsb.position = center + r_off
-		var rcs := CollisionShape3D.new()
-		var rsp := SphereShape3D.new(); rsp.radius = 1.45
-		rcs.shape = rsp
-		rsb.add_child(rcs); rsb.add_child(rb)
-		add_child(rsb)
-
-	# Tall White/Silver KASHFUL Grass Plumes across Ainta Open Fields (1 batched MultiMesh!)
-	_build_kashful_field(center)
-
-	drop_targets.append(Vector3(88.0, 0.0, 165.0))
-	for off in [Vector3(-92.0, 0.35, -10.0), Vector3(-78.0, 0.35, -10.0), Vector3(-86.0, 0.35, 38.0), Vector3(15.0, 0.35, -68.0), Vector3(-42.0, 0.35, 68.0), Vector3(52.0, 0.35, 62.0)]:
-		loot_spawn_points.append(center + off)
+	_build_kashful_field()
+	drop_targets.append(Vector3(88.0, get_terrain_height(88.0, 165.0), 165.0))
+	for pt in [Vector3(92.0, 0.0, 165.0), Vector3(104.0, 0.0, 212.0), Vector3(198.0, 0.0, 104.0), Vector3(145.0, 0.0, 245.0), Vector3(242.0, 0.0, 238.0)]:
+		loot_spawn_points.append(Vector3(pt.x, maxf(WATER_LEVEL + 0.35, get_terrain_height(pt.x, pt.z)) + 0.35, pt.z))
 
 
-func _build_kashful_field(center: Vector3) -> void:
+func _build_kashful_field() -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 987654
 	var stem_mesh := CylinderMesh.new()
 	stem_mesh.top_radius = 0.03; stem_mesh.bottom_radius = 0.06; stem_mesh.height = 1.85; stem_mesh.radial_segments = 5
 	var plume_mesh := CylinderMesh.new()
-	plume_mesh.top_radius = 0.02; plume_mesh.bottom_radius = 0.22; plume_mesh.height = 0.92; plume_mesh.radial_segments = 6
+	plume_mesh.top_radius = 0.02; plume_mesh.bottom_radius = 0.24; plume_mesh.height = 0.96; plume_mesh.radial_segments = 6
 
 	var stem_mat := _mat(Color(0.32, 0.56, 0.24), 0.88, 0.0)
-	var plume_mat := _mat(Color(0.95, 0.94, 0.90), 0.82, 0.0)
+	var plume_mat := _mat(Color(0.96, 0.95, 0.92), 0.82, 0.0)
 
-	var count := 340
+	var count := 420
 	var mm_stems := MultiMesh.new(); mm_stems.transform_format = MultiMesh.TRANSFORM_3D; mm_stems.mesh = stem_mesh; mm_stems.instance_count = count
 	var mm_plumes := MultiMesh.new(); mm_plumes.transform_format = MultiMesh.TRANSFORM_3D; mm_plumes.mesh = plume_mesh; mm_plumes.instance_count = count
 
 	var placed := 0
 	var tries := 0
-	while placed < count and tries < 900:
+	while placed < count and tries < 1400:
 		tries += 1
-		var kx: float = rng.randf_range(35.0, 345.0)
-		var kz: float = rng.randf_range(35.0, 345.0)
-		# Avoid spawning inside Ainta Lake water!
-		if AINTA_LAKE_RECT.grow(-3.0).has_point(Vector2(kx, kz)):
+		var kx: float = rng.randf_range(30.0, 350.0)
+		var kz: float = rng.randf_range(65.0, 350.0)
+		if AINTA_LAKE_RECT.grow(2.0).has_point(Vector2(kx, kz)):
 			continue
-		var sc: float = rng.randf_range(0.85, 1.45)
+		var ky: float = get_terrain_height(kx, kz)
+		if ky < WATER_LEVEL + 0.35:
+			continue
+		var sc: float = rng.randf_range(0.90, 1.50)
 		var tilt := Basis(Vector3.RIGHT, rng.randf_range(-0.14, 0.14)) * Basis(Vector3.FORWARD, rng.randf_range(-0.14, 0.14))
 		var b_stem := tilt.scaled(Vector3(sc, sc, sc))
-		mm_stems.set_instance_transform(placed, Transform3D(b_stem, Vector3(kx, 0.92 * sc, kz)))
-		mm_plumes.set_instance_transform(placed, Transform3D(b_stem, Vector3(kx, 1.98 * sc, kz)))
+		mm_stems.set_instance_transform(placed, Transform3D(b_stem, Vector3(kx, ky + 0.92 * sc, kz)))
+		mm_plumes.set_instance_transform(placed, Transform3D(b_stem, Vector3(kx, ky + 1.98 * sc, kz)))
 		placed += 1
 	mm_stems.visible_instance_count = placed
 	mm_plumes.visible_instance_count = placed
@@ -504,17 +573,15 @@ func _build_kashful_field(center: Vector3) -> void:
 
 
 func _build_ekuria_mixed_broken_town() -> void:
-	# POINT 5: EKURIA - Old + New Mix Town & Broken Outdated Area (-190, 0, 165)
-	var center := Vector3(-190.0, 0.0, 165.0)
+	# POINT 5: EKURIA - Old + New Mix Town & Broken Outdated Area (-190, 2.6, 165)
+	var gy: float = get_terrain_height(-190.0, 165.0)
+	var center := Vector3(-190.0, gy, 165.0)
 	var old_brick := _mat(Color(0.50, 0.28, 0.22), 0.92, 0.02)
-	var rust_tin := _mat(Color(0.46, 0.28, 0.20), 0.72, 0.35)
 	var new_conc := _mat(Color(0.76, 0.78, 0.80), 0.65, 0.10)
 	var broken_slab := _mat(Color(0.28, 0.26, 0.25), 0.94, 0.04)
 
-	# Outdated cracked town courtyard base
-	_make_visual_box(center + Vector3(0.0, 0.015, 0.0), Vector3(110.0, 0.03, 105.0), broken_slab)
+	_make_visual_box(center + Vector3(0.0, 0.02, 0.0), Vector3(105.0, 0.04, 100.0), broken_slab)
 
-	# Old tin-shed huts & older weathered shops
 	for hp in [
 		[center + Vector3(-28.0, 0.0, -24.0), 0.2],
 		[center + Vector3(-34.0, 0.0, 18.0), -0.4],
@@ -522,71 +589,84 @@ func _build_ekuria_mixed_broken_town() -> void:
 	]:
 		_spawn_world_prop("res://assets/models/world/village_hut.glb", hp[0], hp[1], 8.2, true)
 
-	# Newer multi-story urban buildings standing right next to old tin Bazaar shops!
-	_spawn_world_prop("res://assets/models/world/town_bldg.glb", center + Vector3(28.0, 0.0, -22.0), PI * 0.5, 14.5, true)
+	# New residential apartment block right next to old tin shops & outdated roads!
+	_spawn_world_prop("res://assets/models/world/house_modern.glb", center + Vector3(28.0, 0.0, -24.0), PI * 0.5, 20.0, true)
 	_spawn_world_prop("res://assets/models/world/town_corner.glb", center + Vector3(-6.0, 0.0, 34.0), 0.0, 13.0, true)
+	_spawn_world_prop("res://assets/models/world/town_bldg.glb", center + Vector3(-26.0, 0.0, -4.0), PI * 0.5, 14.0, true)
 
-	# Custom Half-Old Brick + Half-New Concrete Mixed Ekuria Market Row + Broken Walls
-	_make_static_box(center + Vector3(-2.0, 2.1, -28.0), Vector3(15.0, 4.2, 8.0), old_brick)
-	_make_static_box(center + Vector3(-2.0, 4.4, -28.0), Vector3(16.0, 0.45, 9.0), rust_tin)
-	_make_static_box(center + Vector3(15.0, 3.4, -28.0), Vector3(11.0, 6.8, 8.5), new_conc)
-
-	# Broken crumbling boundary walls, rubble crates & street barricades
-	_make_static_box(center + Vector3(-16.0, 0.9, 4.0), Vector3(6.5, 1.8, 0.8), old_brick)
+	_make_static_box(center + Vector3(-14.0, 0.9, 4.0), Vector3(6.5, 1.8, 0.8), old_brick)
 	_make_static_box(center + Vector3(10.0, 0.8, 8.0), Vector3(0.8, 1.6, 6.0), new_conc)
 	_spawn_world_prop("res://assets/models/props/sandbag.glb", center + Vector3(2.0, 0.0, -4.0), 0.5, 4.4, true)
 	_spawn_world_prop("res://assets/models/props/container.glb", center + Vector3(-20.0, 0.0, 36.0), -0.35, 6.2, true)
 	_spawn_world_prop("res://assets/models/props/crate.glb", center + Vector3(18.0, 0.0, 4.0), 0.7, 2.1, true)
 
 	drop_targets.append(center)
-	for off in [Vector3(-14.0, 0.35, -14.0), Vector3(12.0, 0.35, -12.0), Vector3(-18.0, 0.35, 22.0), Vector3(16.0, 0.35, 20.0), Vector3(0.0, 0.35, 2.0), Vector3(-34.0, 0.35, -2.0)]:
+	for off in [Vector3(-14.0, 0.4, -14.0), Vector3(12.0, 0.4, -12.0), Vector3(-18.0, 0.4, 22.0), Vector3(16.0, 0.4, 20.0), Vector3(0.0, 0.4, 2.0), Vector3(-34.0, 0.4, -2.0)]:
 		loot_spawn_points.append(center + off)
 
 
-func _build_vegetation_and_grass() -> void:
+func _build_vegetation_and_hills_rocks() -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 20261204
 
+	# Dense Realistic Forest Groves & Roadside Trees + Hillside Boulders breaking long-range visibility!
 	var tree_paths := [
 		"res://assets/models/world/palm_tree.glb",
 		"res://assets/models/world/leafy_tree.glb",
 	]
 	var tree_count := 0
-	for _attempt in range(360):
-		if tree_count >= 95:
+	for _attempt in range(700):
+		if tree_count >= 175:
 			break
-		var tx: float = rng.randf_range(-345.0, 345.0)
-		var tz: float = rng.randf_range(-345.0, 345.0)
-		if AINTA_LAKE_RECT.grow(10.0).has_point(Vector2(tx, tz)):
+		var tx: float = rng.randf_range(-355.0, 355.0)
+		var tz: float = rng.randf_range(-355.0, 355.0)
+		var ty: float = get_terrain_height(tx, tz)
+		if ty < WATER_LEVEL + 0.45:
 			continue
-		if absf(tx + 20.0) < 12.0 or absf(tz + 45.0) < 12.0:
+		if absf(tx + 20.0) < 13.0 or absf(tz + 45.0) < 13.0:
 			continue
 		var too_close_poi := false
 		for poi in POIS:
-			if Vector2(tx, tz).distance_to(poi["pos"] as Vector2) < 34.0:
+			if Vector2(tx, tz).distance_to(poi["pos"] as Vector2) < 38.0:
 				too_close_poi = true
 				break
 		if too_close_poi:
 			continue
 		var t_path: String = tree_paths[tree_count % 2]
-		var target_h: float = rng.randf_range(7.5, 11.2)
-		_spawn_tree(t_path, Vector3(tx, 0.0, tz), rng.randf_range(0.0, TAU), target_h)
+		var target_h: float = rng.randf_range(8.5, 13.5)
+		_spawn_tree(t_path, Vector3(tx, ty - 0.1, tz), rng.randf_range(0.0, TAU), target_h)
 		tree_count += 1
+
+	# Real Sketchfab Hillside Rock Clusters
+	var rock_spots := [
+		Vector2(-115.0, -130.0), Vector2(-95.0, -148.0), Vector2(98.0, -135.0),
+		Vector2(115.0, -120.0),  Vector2(-15.0, 225.0),  Vector2(280.0, -15.0),
+		Vector2(-290.0, -12.0),  Vector2(92.0, 128.0),   Vector2(252.0, 232.0),
+	]
+	for rs in rock_spots:
+		var ry: float = get_terrain_height(rs.x, rs.y)
+		_spawn_world_prop("res://assets/models/world/rock_pack.glb", Vector3(rs.x, ry - 0.25, rs.y), rng.randf_range(0.0, TAU), rng.randf_range(7.0, 12.0), true)
 
 	var grass_mesh: Mesh = _extract_first_mesh("res://assets/models/world/grass_tuft.glb")
 	if grass_mesh != null:
 		var mm := MultiMesh.new()
 		mm.transform_format = MultiMesh.TRANSFORM_3D
 		mm.mesh = grass_mesh
-		mm.instance_count = 380
-		for i in 380:
-			var gx: float = rng.randf_range(-350.0, 350.0)
-			var gz: float = rng.randf_range(-350.0, 350.0)
-			if AINTA_LAKE_RECT.grow(4.0).has_point(Vector2(gx, gz)):
-				gx -= 160.0
-			var sc: float = rng.randf_range(0.95, 1.95)
+		mm.instance_count = 440
+		var g_placed := 0
+		for _i in 600:
+			if g_placed >= 440:
+				break
+			var gx: float = rng.randf_range(-355.0, 355.0)
+			var gz: float = rng.randf_range(-355.0, 355.0)
+			var gy: float = get_terrain_height(gx, gz)
+			if gy < WATER_LEVEL + 0.35:
+				continue
+			var sc: float = rng.randf_range(0.95, 2.0)
 			var basis := Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3.ONE * sc)
-			mm.set_instance_transform(i, Transform3D(basis, Vector3(gx, 0.0, gz)))
+			mm.set_instance_transform(g_placed, Transform3D(basis, Vector3(gx, gy, gz)))
+			g_placed += 1
+		mm.visible_instance_count = g_placed
 		var mmi := MultiMeshInstance3D.new()
 		mmi.name = "KeraniganjGrassBatch"
 		mmi.multimesh = mm
@@ -604,7 +684,7 @@ func _build_safe_zone_wall() -> void:
 	var cyl := CylinderMesh.new()
 	cyl.top_radius = 1.0
 	cyl.bottom_radius = 1.0
-	cyl.height = 48.0
+	cyl.height = 56.0
 	cyl.radial_segments = 64
 	cyl.cap_top = false
 	cyl.cap_bottom = false
@@ -615,7 +695,6 @@ func _build_safe_zone_wall() -> void:
 
 
 func _populate_loot() -> void:
-	# Distribute all 36 guns + Scopes (2x/4x/8x) + Gun Accessories + Medkits + Ammo + Bombs + Shields!
 	var pool: Array[String] = []
 	for g in ArmoryDB.GUN_POOL_LOOT:
 		pool.append(str(g))
@@ -632,23 +711,21 @@ func _populate_loot() -> void:
 	for ex in extras:
 		pool.append(ex)
 
-	# Also add roadside / outpost loot around center & POIs so total > 95 spawns
-	var extra_spots := [
-		Vector3(-90.0, 0.35, -110.0), Vector3(85.0, 0.35, -115.0),
-		Vector3(-95.0, 0.35, 75.0),   Vector3(65.0, 0.35, 85.0),
-		Vector3(-16.0, 0.35, -145.0), Vector3(-16.0, 0.35, 95.0),
-		Vector3(-125.0, 0.35, -40.0), Vector3(115.0, 0.35, -40.0),
-		Vector3(0.0, 0.35, 160.0),    Vector3(-115.0, 0.35, 165.0),
-		Vector3(280.0, 0.35, -55.0),  Vector3(-280.0, 0.35, -45.0),
+	var road_spots := [
+		Vector2(-90.0, -110.0), Vector2(85.0, -115.0),
+		Vector2(-95.0, 75.0),   Vector2(65.0, 85.0),
+		Vector2(-16.0, -145.0), Vector2(-16.0, 95.0),
+		Vector2(-125.0, -40.0), Vector2(115.0, -40.0),
+		Vector2(0.0, 160.0),    Vector2(-115.0, 165.0),
+		Vector2(280.0, -55.0),  Vector2(-280.0, -45.0),
 	]
-	for es in extra_spots:
-		loot_spawn_points.append(es)
+	for rs in road_spots:
+		loot_spawn_points.append(Vector3(rs.x, maxf(WATER_LEVEL + 0.4, get_terrain_height(rs.x, rs.y)) + 0.35, rs.y))
 
 	for i in loot_spawn_points.size():
 		var kind: String = pool[i % pool.size()]
 		spawn_loot(kind, loot_spawn_points[i], float(i) * 0.65)
 
-	# Warmup Island Practice Gear
 	var warmup_pool := ["ac80", "m24", "kar98k", "ak47", "mp40", "m1887", "scope_4x", "acc_extmag", "katana_1", "medkit", "bomb_frag", "shield"]
 	for w_i in warmup_pool.size():
 		var ang: float = float(w_i) * (TAU / float(warmup_pool.size()))
@@ -657,23 +734,30 @@ func _populate_loot() -> void:
 
 
 func _register_vehicle_spawns() -> void:
-	vehicle_spawns = [
-		{"kind": "car",   "pos": Vector3(-12.0, 0.0, -32.0),  "yaw": 0.0},
-		{"kind": "bike",  "pos": Vector3(-28.0, 0.0, -72.0),  "yaw": 0.8},
-		{"kind": "cng",   "pos": Vector3(-156.0, 0.0, 142.0), "yaw": 1.1},
-		{"kind": "truck", "pos": Vector3(-212.0, 0.0, 128.0), "yaw": -0.3},
-		{"kind": "van",   "pos": Vector3(172.0, 0.0, -145.0), "yaw": 2.4},
-		{"kind": "car",   "pos": Vector3(235.0, 0.0, -162.0), "yaw": -1.5},
-		{"kind": "bike",  "pos": Vector3(-175.0, 0.0, -172.0),"yaw": 0.4},
-		{"kind": "cng",   "pos": Vector3(-242.0, 0.0, -185.0),"yaw": 1.8},
-		{"kind": "van",   "pos": Vector3(88.0, 0.0, 148.0),   "yaw": 0.2},
-		{"kind": "bike",  "pos": Vector3(115.0, 0.0, 96.0),   "yaw": 2.6},
-		{"kind": "truck", "pos": Vector3(-24.0, 0.0, 130.0),  "yaw": 0.0},
-		{"kind": "cng",   "pos": Vector3(-12.0, 0.0, -185.0), "yaw": 3.1},
-		{"kind": "car",   "pos": Vector3(110.0, 0.0, -48.0),  "yaw": 1.57},
-		{"kind": "van",   "pos": Vector3(-120.0, 0.0, -48.0), "yaw": -1.57},
-		{"kind": "truck", "pos": Vector3(55.0, 0.0, 192.0),   "yaw": -1.2},
+	var pts := [
+		["car",   Vector2(-12.0, -32.0),  0.0],
+		["bike",  Vector2(-28.0, -72.0),  0.8],
+		["cng",   Vector2(-156.0, 142.0), 1.1],
+		["truck", Vector2(-212.0, 128.0),-0.3],
+		["van",   Vector2(172.0, -145.0), 2.4],
+		["car",   Vector2(235.0, -162.0),-1.5],
+		["bike",  Vector2(-175.0, -172.0),0.4],
+		["cng",   Vector2(-242.0, -185.0),1.8],
+		["van",   Vector2(88.0, 148.0),   0.2],
+		["bike",  Vector2(115.0, 96.0),   2.6],
+		["truck", Vector2(-24.0, 130.0),  0.0],
+		["cng",   Vector2(-12.0, -185.0), 3.1],
+		["car",   Vector2(110.0, -48.0),  1.57],
+		["van",   Vector2(-120.0, -48.0),-1.57],
+		["truck", Vector2(55.0, 192.0),  -1.2],
+		["car",   Vector2(-132.0, 18.0),  0.0],
+		["bike",  Vector2(168.0, 12.0),   0.0],
 	]
+	vehicle_spawns.clear()
+	for it in pts:
+		var p2: Vector2 = it[1] as Vector2
+		var vy: float = maxf(WATER_LEVEL + 0.5, get_terrain_height(p2.x, p2.y)) + 0.15
+		vehicle_spawns.append({"kind": it[0], "pos": Vector3(p2.x, vy, p2.y), "yaw": it[2]})
 
 
 func _build_bonfires() -> void:
@@ -687,6 +771,8 @@ func _build_bonfires() -> void:
 	]
 	for idx in spots.size():
 		var bp: Vector3 = spots[idx]
+		if bp.z > -440.0:
+			bp.y = get_terrain_height(bp.x, bp.z)
 		var holder := Node3D.new()
 		holder.position = bp
 		add_child(holder)
@@ -729,43 +815,25 @@ func spawn_loot(kind: String, pos: Vector3, phase: float = 0.0) -> void:
 	var node := Node3D.new()
 	node.position = pos
 	var col := Color(1.0, 0.82, 0.22)
-	if kind == "medkit":
-		col = Color(0.95, 0.28, 0.30)
-	elif kind == "ammo_pack":
-		col = Color(0.98, 0.78, 0.18)
+	if kind == "medkit": col = Color(0.95, 0.28, 0.30)
+	elif kind == "ammo_pack": col = Color(0.98, 0.78, 0.18)
 	elif kind.begins_with("scope") or kind.begins_with("acc_"):
 		col = ArmoryDB.get_attachment(kind).get("col", Color(0.32, 0.88, 1.0)) as Color
-	elif kind == "mojo":
-		col = Color(0.95, 0.24, 0.24)
-	elif kind == "tiger":
-		col = Color(1.0, 0.76, 0.14)
-	elif kind == "herb":
-		col = Color(0.24, 0.96, 0.42)
-	elif kind == "steak":
-		col = Color(0.92, 0.48, 0.22)
-	elif kind == "armor":
-		col = Color(0.35, 0.75, 1.0)
-	elif kind == "jharu":
-		col = Color(0.95, 0.44, 0.22)
-	elif kind == "knife" or kind.begins_with("katana"):
-		col = Color(0.78, 0.92, 1.0)
-	elif kind.begins_with("bomb"):
-		col = Color(1.0, 0.42, 0.14)
-	elif kind == "shield":
-		col = Color(0.18, 0.88, 1.0)
+	elif kind == "mojo": col = Color(0.95, 0.24, 0.24)
+	elif kind == "tiger": col = Color(1.0, 0.76, 0.14)
+	elif kind == "herb": col = Color(0.24, 0.96, 0.42)
+	elif kind == "steak": col = Color(0.92, 0.48, 0.22)
+	elif kind == "armor": col = Color(0.35, 0.75, 1.0)
+	elif kind == "jharu": col = Color(0.95, 0.44, 0.22)
+	elif kind == "knife" or kind.begins_with("katana"): col = Color(0.78, 0.92, 1.0)
+	elif kind.begins_with("bomb"): col = Color(1.0, 0.42, 0.14)
+	elif kind == "shield": col = Color(0.18, 0.88, 1.0)
 
 	var ring := MeshInstance3D.new()
-	var tor := TorusMesh.new()
-	tor.inner_radius = 0.36
-	tor.outer_radius = 0.44
-	ring.mesh = tor
-	ring.scale.y = 0.2
-	ring.position.y = -0.25
-	var rmat := StandardMaterial3D.new()
-	rmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	rmat.albedo_color = col
-	ring.material_override = rmat
-	node.add_child(ring)
+	var tor := TorusMesh.new(); tor.inner_radius = 0.36; tor.outer_radius = 0.44
+	ring.mesh = tor; ring.scale.y = 0.2; ring.position.y = -0.25
+	var rmat := StandardMaterial3D.new(); rmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED; rmat.albedo_color = col
+	ring.material_override = rmat; node.add_child(ring)
 
 	if HumanoidPoser.has_gun_model(kind):
 		var g_vis: Node3D = HumanoidPoser.build_normalized_gun(kind)
@@ -817,13 +885,9 @@ func _spawn_tree(path: String, pos: Vector3, yaw: float, target_h: float) -> voi
 		return
 	var sb := StaticBody3D.new()
 	var cs := CollisionShape3D.new()
-	var cyl := CylinderShape3D.new()
-	cyl.radius = 0.38
-	cyl.height = 3.5
-	cs.shape = cyl
-	cs.position = Vector3(0.0, 1.75, 0.0)
-	sb.add_child(cs)
-	holder.add_child(sb)
+	var cyl := CylinderShape3D.new(); cyl.radius = 0.38; cyl.height = 3.5
+	cs.shape = cyl; cs.position = Vector3(0.0, 1.75, 0.0)
+	sb.add_child(cs); holder.add_child(sb)
 
 
 func _spawn_world_prop(path: String, pos: Vector3, yaw: float, target_max_dim: float, add_collider: bool) -> void:
@@ -831,10 +895,8 @@ func _spawn_world_prop(path: String, pos: Vector3, yaw: float, target_max_dim: f
 	if inst == null:
 		return
 	var holder := Node3D.new()
-	holder.position = pos
-	holder.rotation.y = yaw
-	holder.add_child(inst)
-	add_child(holder)
+	holder.position = pos; holder.rotation.y = yaw
+	holder.add_child(inst); add_child(holder)
 	if add_collider:
 		var res: Dictionary = HumanoidPoser.compute_aabb(inst, Transform3D.IDENTITY)
 		if bool(res.get("ok", false)):
@@ -843,10 +905,8 @@ func _spawn_world_prop(path: String, pos: Vector3, yaw: float, target_max_dim: f
 			var cs := CollisionShape3D.new()
 			var bshape := BoxShape3D.new()
 			bshape.size = Vector3(maxf(0.5, box.size.x * 0.92), maxf(0.5, box.size.y), maxf(0.5, box.size.z * 0.92))
-			cs.shape = bshape
-			cs.position = box.position + box.size * 0.5
-			sb.add_child(cs)
-			holder.add_child(sb)
+			cs.shape = bshape; cs.position = box.position + box.size * 0.5
+			sb.add_child(cs); holder.add_child(sb)
 
 
 func _spawn_world_glb_holder(path: String, pos: Vector3, yaw: float, target_max_dim: float) -> Node3D:
@@ -854,10 +914,8 @@ func _spawn_world_glb_holder(path: String, pos: Vector3, yaw: float, target_max_
 	if inst == null:
 		return null
 	var holder := Node3D.new()
-	holder.position = pos
-	holder.rotation.y = yaw
-	holder.add_child(inst)
-	add_child(holder)
+	holder.position = pos; holder.rotation.y = yaw
+	holder.add_child(inst); add_child(holder)
 	return holder
 
 
@@ -910,41 +968,19 @@ func _find_mesh_recursive(n: Node) -> Mesh:
 
 
 func _make_static_box(pos: Vector3, sz: Vector3, mat: Material) -> void:
-	var sb := StaticBody3D.new()
-	sb.position = pos
-	var cs := CollisionShape3D.new()
-	var b := BoxShape3D.new()
-	b.size = sz
-	cs.shape = b
-	sb.add_child(cs)
-	var mi := MeshInstance3D.new()
-	var bm := BoxMesh.new()
-	bm.size = sz
-	mi.mesh = bm
-	mi.material_override = mat
-	sb.add_child(mi)
+	var sb := StaticBody3D.new(); sb.position = pos
+	var cs := CollisionShape3D.new(); var b := BoxShape3D.new(); b.size = sz; cs.shape = b; sb.add_child(cs)
+	var mi := MeshInstance3D.new(); var bm := BoxMesh.new(); bm.size = sz; mi.mesh = bm; mi.material_override = mat; sb.add_child(mi)
 	add_child(sb)
 
 
 func _make_visual_box(pos: Vector3, sz: Vector3, mat: Material) -> void:
-	var mi := MeshInstance3D.new()
-	var bm := BoxMesh.new()
-	bm.size = sz
-	mi.mesh = bm
-	mi.position = pos
-	mi.material_override = mat
-	add_child(mi)
+	var mi := MeshInstance3D.new(); var bm := BoxMesh.new(); bm.size = sz; mi.mesh = bm; mi.position = pos; mi.material_override = mat; add_child(mi)
 
 
 func _make_invisible_wall(pos: Vector3, sz: Vector3) -> void:
-	var sb := StaticBody3D.new()
-	sb.position = pos
-	var cs := CollisionShape3D.new()
-	var b := BoxShape3D.new()
-	b.size = sz
-	cs.shape = b
-	sb.add_child(cs)
-	add_child(sb)
+	var sb := StaticBody3D.new(); sb.position = pos
+	var cs := CollisionShape3D.new(); var b := BoxShape3D.new(); b.size = sz; cs.shape = b; sb.add_child(cs); add_child(sb)
 
 
 func _enhance_world_materials(node: Node) -> void:
@@ -964,10 +1000,8 @@ func _enhance_world_materials(node: Node) -> void:
 
 
 func _make_pbr_tex_pair(kind: String, sz: int = 256) -> Dictionary:
-	var hmap := PackedFloat32Array()
-	hmap.resize(sz * sz)
-	var d := PackedByteArray()
-	d.resize(sz * sz * 4)
+	var hmap := PackedFloat32Array(); hmap.resize(sz * sz)
+	var d := PackedByteArray(); d.resize(sz * sz * 4)
 	for y in sz:
 		for x in sz:
 			var n: float = float((((x * 73856093) ^ (y * 19349663) ^ (x * y * 83492791)) & 0xFF)) / 255.0
@@ -991,16 +1025,12 @@ func _make_pbr_tex_pair(kind: String, sz: int = 256) -> Dictionary:
 
 	var alb_img := Image.create_from_data(sz, sz, false, Image.FORMAT_RGBA8, d)
 	alb_img.generate_mipmaps()
-
-	var nd := PackedByteArray()
-	nd.resize(sz * sz * 4)
+	var nd := PackedByteArray(); nd.resize(sz * sz * 4)
 	var strength: float = 2.4
 	for y in sz:
-		var ym: int = (y - 1 + sz) % sz
-		var yp: int = (y + 1) % sz
+		var ym: int = (y - 1 + sz) % sz; var yp: int = (y + 1) % sz
 		for x in sz:
-			var xm: int = (x - 1 + sz) % sz
-			var xp: int = (x + 1) % sz
+			var xm: int = (x - 1 + sz) % sz; var xp: int = (x + 1) % sz
 			var dx: float = (hmap[y * sz + xp] - hmap[y * sz + xm]) * strength
 			var dy: float = (hmap[yp * sz + x] - hmap[ym * sz + x]) * strength
 			var nv := Vector3(-dx, -dy, 1.0).normalized()
@@ -1011,15 +1041,11 @@ func _make_pbr_tex_pair(kind: String, sz: int = 256) -> Dictionary:
 			nd[i + 3] = 255
 	var norm_img := Image.create_from_data(sz, sz, false, Image.FORMAT_RGBA8, nd)
 	norm_img.generate_mipmaps()
-	return {
-		"albedo": ImageTexture.create_from_image(alb_img),
-		"normal": ImageTexture.create_from_image(norm_img),
-	}
+	return {"albedo": ImageTexture.create_from_image(alb_img), "normal": ImageTexture.create_from_image(norm_img)}
 
 
 func _make_water_normal_tex(sz: int = 256) -> ImageTexture:
-	var nd := PackedByteArray()
-	nd.resize(sz * sz * 4)
+	var nd := PackedByteArray(); nd.resize(sz * sz * 4)
 	for y in sz:
 		for x in sz:
 			var fx: float = float(x) / float(sz) * TAU
@@ -1038,8 +1064,4 @@ func _make_water_normal_tex(sz: int = 256) -> ImageTexture:
 
 
 func _mat(col: Color, rough: float, metal: float) -> StandardMaterial3D:
-	var m := StandardMaterial3D.new()
-	m.albedo_color = col
-	m.roughness = rough
-	m.metallic = metal
-	return m
+	var m := StandardMaterial3D.new(); m.albedo_color = col; m.roughness = rough; m.metallic = metal; return m

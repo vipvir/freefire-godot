@@ -87,6 +87,9 @@ var bot_burst_shots: int = 0
 var bot_pause_t: float = 0.0
 var bot_aim_yaw: float = 0.0
 var bot_miss_bias := Vector2.ZERO
+var bot_poi_goal: Vector3 = Vector3.ZERO
+var bot_roam_t: float = 0.0
+var bot_drive_veh: VehicleActor = null
 
 var _pivot: Node3D = null
 var _model_root: Node3D = null
@@ -651,10 +654,11 @@ func step_fighter(delta: float, move_input: Vector2, want_jump: bool, want_fire:
 		move_and_slide()
 		if _shadow_disc != null:
 			_shadow_disc.visible = false
-		if phase == Phase.SKYDIVE and global_position.y <= 24.0:
+		var g_h: float = KeraniganjMap.get_terrain_height(global_position.x, global_position.z)
+		if phase == Phase.SKYDIVE and global_position.y <= g_h + 26.0:
 			set_phase(Phase.PARACHUTE)
-		elif is_on_floor() or global_position.y <= 0.15:
-			global_position.y = maxf(0.0, global_position.y)
+		elif is_on_floor() or global_position.y <= g_h + 0.20:
+			global_position.y = maxf(g_h, global_position.y)
 			velocity = Vector3.ZERO
 			set_phase(Phase.GROUND)
 		_update_pose_lod(delta, cam_pos, frame_idx, 0.0, false)
@@ -692,12 +696,18 @@ func step_fighter(delta: float, move_input: Vector2, want_jump: bool, want_fire:
 	velocity.z = lerpf(velocity.z, move_world.z * target_spd, acc)
 	move_and_slide()
 
+	var th_g: float = KeraniganjMap.get_terrain_height(global_position.x, global_position.z)
+	if global_position.y < th_g:
+		global_position.y = th_g
+		if velocity.y < 0.0:
+			velocity.y = 0.0
+
 	if _shadow_disc != null:
 		_shadow_disc.visible = true
-		var h_off: float = maxf(0.0, global_position.y)
+		var h_off: float = maxf(0.0, global_position.y - th_g)
 		var sc_s: float = clampf(1.0 - h_off * 0.14, 0.35, 1.0)
 		_shadow_disc.scale = Vector3.ONE * sc_s
-		_shadow_disc.position.y = maxf(0.025, 0.025 - h_off)
+		_shadow_disc.position.y = 0.03 - minf(h_off, 0.6)
 
 	if _model_root != null:
 		var bank: float = clampf(-eff_in.x * 0.045, -0.05, 0.05) * (1.0 - crouch_blend * 0.5)

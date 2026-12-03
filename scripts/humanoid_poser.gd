@@ -108,8 +108,8 @@ static func build_normalized_gun(weapon_id: String) -> Node3D:
 
 	var gun_root := inst as Node3D
 	stop_all_animations(gun_root)
-	# Rotate -PI/2 on Y so +X barrel points forward along +Z
-	gun_root.rotation.y = -PI * 0.5
+	# Rotate -PI/2 on Y (or per-GLB override) so longest barrel points forward along +Z
+	gun_root.rotation.y = float(spec.get("rot_y", -PI * 0.5))
 	holder.add_child(gun_root)
 
 	_apply_weapon_skin(gun_root, spec)
