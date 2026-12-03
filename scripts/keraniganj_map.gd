@@ -121,6 +121,8 @@ func _process(delta: float) -> void:
 	if _river_mat != null:
 		_river_mat.uv1_offset.x = fmod(_time * 0.032, 1.0)
 		_river_mat.uv1_offset.y = sin(_time * 0.45) * 0.04
+	if _zone_wall_mat != null:
+		_zone_wall_mat.albedo_color.a = 0.20 + 0.07 * sin(_time * 3.2)
 	for item in loot_items:
 		if not bool(item.get("active", false)):
 			continue
@@ -211,8 +213,8 @@ func _build_sky_and_lighting() -> void:
 	add_child(probe)
 
 	var sun := DirectionalLight3D.new()
-	sun.light_color = Color(1.0, 0.92, 0.80)
-	sun.light_energy = 1.82
+	sun.light_color = Color(1.0, 0.93, 0.82)
+	sun.light_energy = 1.94
 	sun.shadow_enabled = true
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
 	sun.directional_shadow_split_1 = 0.28

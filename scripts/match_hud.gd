@@ -70,6 +70,8 @@ var _item_pads: Dictionary = {}
 
 var _crosshair: _CrosshairView
 var _scope_overlay: Control
+var _dmg_vignette: ColorRect = null
+var _dmg_vig_t: float = 0.0
 var _combat_pads: Array[_RoundPad] = []
 var _all_tap_pads: Array[_RoundPad] = []
 var _layout_widgets: Dictionary = {}
@@ -111,6 +113,11 @@ func _ready() -> void:
 
 
 func _process(delta: float) -> void:
+	if _dmg_vignette != null and _dmg_vig_t > 0.0:
+		_dmg_vig_t = maxf(0.0, _dmg_vig_t - delta * 2.4)
+		_dmg_vignette.modulate.a = _dmg_vig_t
+		if _dmg_vig_t <= 0.0:
+			_dmg_vignette.visible = false
 	if _feed_t > 0.0:
 		_feed_t -= delta
 		if _feed_t <= 0.0:
@@ -307,6 +314,13 @@ func flash_hit_marker(is_headshot: bool) -> void:
 		_crosshair.trigger_hit(is_headshot)
 
 
+func flash_damage_vignette() -> void:
+	if _dmg_vignette != null:
+		_dmg_vig_t = 0.52
+		_dmg_vignette.modulate.a = 0.52
+		_dmg_vignette.visible = true
+
+
 func set_scoped_visual(scoped: bool) -> void:
 	if _scope_overlay != null:
 		_scope_overlay.visible = scoped
@@ -489,6 +503,13 @@ func _build_hud() -> void:
 	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(root)
+
+	_dmg_vignette = ColorRect.new()
+	_dmg_vignette.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_dmg_vignette.color = Color(0.88, 0.08, 0.10, 0.42)
+	_dmg_vignette.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_dmg_vignette.visible = false
+	root.add_child(_dmg_vignette)
 
 	# Top-Left Status Panel
 	var tl := Panel.new()

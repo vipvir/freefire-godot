@@ -639,7 +639,10 @@ static func pose_combat_character(
 	has_parachute: bool,
 	crouch_blend: float = 0.0,
 	reload_t: float = 0.0,
-	is_swimming: bool = false
+	is_swimming: bool = false,
+	is_driving: bool = false,
+	move_local: Vector2 = Vector2.ZERO,
+	is_scoped: bool = false
 ) -> void:
 	if skel == null or rig_node == null or not rig_node.is_inside_tree():
 		return
@@ -735,23 +738,55 @@ static func pose_combat_character(
 			aim_bone_world(skel, l_fore, l_hand, (fwd * 0.72 + Vector3.DOWN * (0.22 - stroke * 0.30)).normalized(), false, 0.5)
 		return
 
-	# Grounded / Jumping / Crouching Combat Animation (Fluid athletic human stride + slerp blending)
+	if is_driving:
+		# Seated Rider Pose for Bike / CNG (hips lowered on saddle, knees forward, hands on handlebars)
+		rig_node.position.y = -0.44
+		if spine >= 0 and spine2 >= 0:
+			aim_bone_world(skel, spine, spine2, (Vector3.UP * 0.88 + fwd * 0.36).normalized(), false, 0.5)
+		if head >= 0:
+			var rest_hd: Quaternion = skel.get_bone_rest(head).basis.get_rotation_quaternion()
+			skel.set_bone_pose_rotation(head, rest_hd * Quaternion(Vector3.RIGHT, -0.18))
+		if l_thigh >= 0 and l_shin >= 0:
+			aim_bone_world(skel, l_thigh, l_shin, (fwd * 0.84 + Vector3.DOWN * 0.36 + char_left * 0.32).normalized(), false, 0.5)
+		if r_thigh >= 0 and r_shin >= 0:
+			aim_bone_world(skel, r_thigh, r_shin, (fwd * 0.84 + Vector3.DOWN * 0.36 + char_right * 0.32).normalized(), false, 0.5)
+		skel.force_update_all_bone_transforms()
+		if l_shin >= 0 and l_foot >= 0:
+			aim_bone_world(skel, l_shin, l_foot, (Vector3.DOWN * 0.92 - fwd * 0.28).normalized(), false, 0.5)
+		if r_shin >= 0 and r_foot >= 0:
+			aim_bone_world(skel, r_shin, r_foot, (Vector3.DOWN * 0.92 - fwd * 0.28).normalized(), false, 0.5)
+		if r_arm >= 0 and r_fore >= 0 and r_hand >= 0:
+			aim_bone_world(skel, r_arm, r_fore, (fwd * 0.58 + Vector3.DOWN * 0.42 + char_right * 0.34).normalized(), false, 0.5)
+		if l_arm >= 0 and l_fore >= 0 and l_hand >= 0:
+			aim_bone_world(skel, l_arm, l_fore, (fwd * 0.58 + Vector3.DOWN * 0.42 + char_left * 0.34).normalized(), false, 0.5)
+		skel.force_update_all_bone_transforms()
+		if r_arm >= 0 and r_fore >= 0 and r_hand >= 0:
+			aim_bone_world(skel, r_fore, r_hand, (fwd * 0.88 + Vector3.UP * 0.14 - char_right * 0.12).normalized(), false, 0.5)
+		if l_arm >= 0 and l_fore >= 0 and l_hand >= 0:
+			aim_bone_world(skel, l_fore, l_hand, (fwd * 0.88 + Vector3.UP * 0.14 - char_left * 0.12).normalized(), false, 0.5)
+		return
+
+	# Grounded / Jumping / Crouching Combat Animation (Directional Stride + Sprint Lean + ADS Brace + Slerp Blending)
 	var cb: float = clampf(crouch_blend, 0.0, 1.0)
-	var run_blend: float = clampf(move_speed / 4.6, 0.0, 1.0)
-	var stride_freq: float = lerpf(8.8, 6.4, cb)
-	var stride: float = sin(phase_time * stride_freq) * run_blend * lerpf(1.0, 0.58, cb)
-	var bounce: float = absf(sin(phase_time * stride_freq)) * 0.048 * run_blend * (1.0 - cb * 0.5)
+	var run_blend: float = clampf(move_speed / 4.8, 0.0, 1.0)
+	var fwd_sign: float = -1.0 if move_local.y < -0.15 else 1.0
+	var strafe_x: float = clampf(move_local.x, -1.0, 1.0)
+	var stride_freq: float = lerpf(9.4, 6.4, cb)
+	var stride: float = sin(phase_time * stride_freq) * run_blend * lerpf(1.0, 0.56, cb) * fwd_sign
+	var bounce: float = absf(sin(phase_time * stride_freq)) * 0.052 * run_blend * (1.0 - cb * 0.5)
 	var breath: float = sin(phase_time * 2.3) * 0.024 * (1.0 - run_blend)
 	rig_node.position.y = lerpf(0.0, -0.34, cb) + bounce
 
+	var is_sprint_melee: bool = bool(ArmoryDB.get_weapon(weapon_id).get("melee", false)) and run_blend > 0.65
 	if spine >= 0 and spine2 >= 0:
-		var lean_f: float = 0.05 + 0.21 * run_blend + 0.28 * cb + breath * 0.6
-		aim_bone_world(skel, spine, spine2, (Vector3.UP + fwd * lean_f + char_left * (stride * 0.12)).normalized(), false, 0.55)
+		var lean_f: float = (0.04 if is_scoped else 0.06) + (0.28 if is_sprint_melee else 0.18) * run_blend * fwd_sign + 0.28 * cb + breath * 0.6
+		var side_lean: float = stride * 0.10 - strafe_x * 0.12 * run_blend
+		aim_bone_world(skel, spine, spine2, (Vector3.UP + fwd * lean_f + char_left * side_lean).normalized(), false, 0.58)
 	if head >= 0:
 		var rest_h: Quaternion = skel.get_bone_rest(head).basis.get_rotation_quaternion()
 		var cur_hq: Quaternion = skel.get_bone_pose_rotation(head).normalized()
-		var targ_hq: Quaternion = rest_h * Quaternion(Vector3.RIGHT, clampf(-aim_pitch * 0.56, -0.48, 0.48))
-		skel.set_bone_pose_rotation(head, cur_hq.slerp(targ_hq, 0.55))
+		var targ_hq: Quaternion = rest_h * Quaternion(Vector3.RIGHT, clampf(-aim_pitch * 0.58, -0.50, 0.50))
+		skel.set_bone_pose_rotation(head, cur_hq.slerp(targ_hq, 0.6))
 
 	if not is_grounded:
 		if l_thigh >= 0 and l_shin >= 0:
@@ -760,12 +795,13 @@ static func pose_combat_character(
 			aim_bone_world(skel, r_thigh, r_shin, (Vector3.DOWN * 0.75 + fwd * 0.45 + char_right * 0.10).normalized(), false, 0.45)
 	else:
 		var crouch_fwd: float = 0.86 * cb
-		var l_fwd_amt: float = lerpf(0.06, crouch_fwd + 0.12, cb) + stride * 0.78
-		var r_fwd_amt: float = lerpf(-0.04, crouch_fwd - 0.18, cb) - stride * 0.78
+		var lat_step: float = stride * absf(strafe_x) * 0.42
+		var l_fwd_amt: float = lerpf(0.06, crouch_fwd + 0.12, cb) + stride * 0.80
+		var r_fwd_amt: float = lerpf(-0.04, crouch_fwd - 0.18, cb) - stride * 0.80
 		if l_thigh >= 0 and l_shin >= 0:
-			aim_bone_world(skel, l_thigh, l_shin, (Vector3.DOWN + fwd * l_fwd_amt + char_left * (0.09 + 0.08 * cb)).normalized(), false, 0.55)
+			aim_bone_world(skel, l_thigh, l_shin, (Vector3.DOWN + fwd * l_fwd_amt + char_left * (0.09 + 0.08 * cb + lat_step)).normalized(), false, 0.58)
 		if r_thigh >= 0 and r_shin >= 0:
-			aim_bone_world(skel, r_thigh, r_shin, (Vector3.DOWN + fwd * r_fwd_amt + char_right * (0.09 + 0.08 * cb)).normalized(), false, 0.55)
+			aim_bone_world(skel, r_thigh, r_shin, (Vector3.DOWN + fwd * r_fwd_amt + char_right * (0.09 + 0.08 * cb + lat_step)).normalized(), false, 0.58)
 
 	skel.force_update_all_bone_transforms()
 
@@ -840,12 +876,13 @@ static func pose_combat_character(
 			aim_bone_world(skel, l_fore, l_hand, (Vector3.DOWN * 0.45 + fwd * (0.32 - stride * 0.3)).normalized(), false)
 	else:
 		var rel_dip: float = sin(clampf(reload_t / 1.45, 0.0, 1.0) * PI) if reload_t > 0.0 else 0.0
-		var aim_y: float = clampf(aim_pitch * 0.78, -0.48, 0.48) + kick * 0.45 + bounce * 0.35 + breath * 0.6 - rel_dip * 0.32
-		var across: float = 0.16 if (run_blend < 0.35 and rel_dip <= 0.01) else (0.38 + rel_dip * 0.25)
+		var aim_y: float = clampf(aim_pitch * 0.84, -0.52, 0.52) + kick * 0.45 + bounce * 0.35 + breath * 0.6 - rel_dip * 0.32
+		var across: float = 0.10 if (is_scoped or fire_pulse > 0.05) else (0.18 if (run_blend < 0.35 and rel_dip <= 0.01) else (0.38 + rel_dip * 0.25))
+		var sh_lift: float = 0.30 if is_scoped else 0.22
 		gun_dir = (fwd * 0.94 + char_left * across + Vector3.UP * aim_y).normalized()
 		if r_arm >= 0 and r_fore >= 0 and r_hand >= 0:
-			aim_bone_world(skel, r_arm, r_fore, (Vector3.DOWN * 0.62 + fwd * 0.58 + char_right * 0.18).normalized(), false)
-			aim_bone_world(skel, r_fore, r_hand, (fwd * 0.84 + char_left * (0.30 + rel_dip * 0.25) + Vector3.UP * (0.22 + aim_y)).normalized(), true)
+			aim_bone_world(skel, r_arm, r_fore, (Vector3.DOWN * (0.48 if is_scoped else 0.62) + fwd * 0.64 + char_right * 0.16).normalized(), false)
+			aim_bone_world(skel, r_fore, r_hand, (fwd * 0.86 + char_left * (across + rel_dip * 0.22) + Vector3.UP * (sh_lift + aim_y)).normalized(), true)
 
 	var grip_world: Vector3 = rig_node.global_position + Vector3(0.0, 1.15, 0.0) + fwd * 0.25
 	if gun_socket != null and is_instance_valid(gun_socket):

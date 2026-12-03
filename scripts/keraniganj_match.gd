@@ -38,6 +38,8 @@ var _scope_snap_target: FighterActor = null
 var _scope_snap_t: float = 0.0
 var _cam_kick: float = 0.0
 var _recoil_recover: float = 0.0
+var _kill_streak: int = 0
+var _streak_t: float = 0.0
 
 # 6-Stage 10-Minute Safe Zone State
 var _match_elapsed: float = 0.0
@@ -336,12 +338,32 @@ func _connect_actor_signals(actor: FighterActor) -> void:
 	actor.shot_fired.connect(_on_shot_fired)
 	actor.melee_swung.connect(_on_melee_swung)
 	actor.eliminated.connect(_on_actor_eliminated)
+	actor.hit_taken.connect(_on_actor_hit_taken)
+
+
+func _on_actor_hit_taken(victim: FighterActor, attacker: FighterActor, dmg: float) -> void:
+	if victim == _player and dmg > 1.0:
+		_hud.flash_damage_vignette()
+		_cam_kick = minf(0.55, _cam_kick + 0.16)
+		if attacker != null and is_instance_valid(attacker) and attacker != _player:
+			var to_a: Vector2 = Vector2(attacker.global_position.x - _player.global_position.x, attacker.global_position.z - _player.global_position.z)
+			var rel_ang: float = angle_difference(_player.yaw, atan2(to_a.x, to_a.y))
+			var dir_lbl := "AHEAD"
+			if absf(rel_ang) > PI * 0.68: dir_lbl = "BEHIND"
+			elif rel_ang > 0.45: dir_lbl = "LEFT FLANK"
+			elif rel_ang < -0.45: dir_lbl = "RIGHT FLANK"
+			if dmg >= 10.0:
+				_hud.show_kill_feed("UNDER FIRE · %s (%dm)" % [dir_lbl, int(to_a.length())])
 
 
 func _process(delta: float) -> void:
 	if _stage == MatchStage.ENDED:
 		return
 	var dt: float = minf(delta, 0.05)
+	if _streak_t > 0.0:
+		_streak_t = maxf(0.0, _streak_t - dt)
+		if _streak_t <= 0.0:
+			_kill_streak = 0
 	if _player != null and _player.phase != FighterActor.Phase.DEAD:
 		var l_delta: Vector2 = _hud.consume_look_delta()
 		var sens: float = float(GameState.settings.get("general_sens", 1.0))
@@ -818,6 +840,21 @@ func _compute_bot_ai(bot: FighterActor, delta: float, refresh_target: bool, spac
 			nav_goal = best_lp
 
 	bot.bot_goal = nav_goal
+	# Bridge-aware River Crossing Navigation for bots & bot vehicles
+	var rz_here: float = KeraniganjMap.river_center_z(bot.global_position.x)
+	var rz_goal: float = KeraniganjMap.river_center_z(nav_goal.x)
+	var crosses_river: bool = ((bot.global_position.z - rz_here) * (nav_goal.z - rz_goal) < -18.0) and bot.global_position.distance_to(nav_goal) > 65.0
+	if crosses_river and absf(bot.global_position.z - rz_here) < 62.0:
+		var best_bx: float = -20.0
+		var best_bd: float = 99999.0
+		for bx in [-225.0, -125.0, -20.0, 85.0, 168.0]:
+			var bd: float = absf(bot.global_position.x - bx)
+			if bd < best_bd:
+				best_bd = bd
+				best_bx = bx
+		if best_bd > 8.0 and best_bd < 85.0:
+			var side_sign: float = 1.0 if bot.global_position.z >= rz_here else -1.0
+			bot.bot_goal = Vector3(best_bx, 0.0, KeraniganjMap.river_center_z(best_bx) + side_sign * 18.0)
 	var dir_g: Vector3 = bot.bot_goal - bot.global_position
 	dir_g.y = 0.0
 	if dir_g.length_squared() > 2.0:
@@ -952,7 +989,8 @@ func _update_camera(delta: float) -> void:
 	_camera.far = 540.0 if in_air else 335.0
 	var h_spd: float = Vector2(_player.velocity.x, _player.velocity.z).length()
 	var sc_fov: float = _player.get_effective_scope_fov() if _is_scoped else 58.0
-	var desired_fov: float = sc_fov if _is_scoped else (68.0 if _player.active_vehicle != null else (62.0 if h_spd > 4.0 else 58.0))
+	var run_fov: float = 64.5 if h_spd > 6.2 else (61.5 if h_spd > 3.6 else 58.0)
+	var desired_fov: float = sc_fov if _is_scoped else (69.0 if _player.active_vehicle != null else run_fov)
 	_camera.fov = lerpf(_camera.fov, desired_fov, minf(1.0, delta * 10.0))
 
 	if _player.active_vehicle != null:
@@ -1088,6 +1126,12 @@ func _on_shot_fired(shooter: FighterActor, muzzle_pos: Vector3, hit_pos: Vector3
 	var dir: Vector3 = seg / maxf(0.01, len_s)
 	if did_hit:
 		_spawn_blood_effect(hit_pos, -dir, is_hs)
+	elif shooter == _player and len_s < 85.0:
+		var spk := MeshInstance3D.new()
+		var sm := SphereMesh.new(); sm.radius = 0.045; sm.height = 0.09
+		spk.mesh = sm; spk.material_override = _flash_mat
+		add_child(spk); spk.global_position = hit_pos
+		_tracers.append({"node": spk, "ttl": 0.06})
 	if shooter == _player:
 		if show_flash:
 			var kick_amt: float = (0.012 if not _is_scoped else 0.008) * _player.get_attachment_recoil_mult()
@@ -1204,10 +1248,26 @@ func _update_tracers(delta: float) -> void:
 
 
 func _on_actor_eliminated(victim: FighterActor, killer: FighterActor, weapon_used: String) -> void:
-	_map.spawn_loot("tiger", Vector3(victim.global_position.x, 0.35, victim.global_position.z))
-	_map.spawn_loot("herb", Vector3(victim.global_position.x + 1.1, 0.35, victim.global_position.z))
+	# Drop Loot Death Crate grounded accurately on hills/valleys
+	var vx: float = victim.global_position.x
+	var vz: float = victim.global_position.z
+	var vy: float = maxf(KeraniganjMap.WATER_LEVEL + 0.35, KeraniganjMap.get_terrain_height(vx, vz)) + 0.40
+	var drop_gun: String = victim.primary_gun if victim.primary_gun != "" else "medkit"
+	_map.spawn_loot(drop_gun, Vector3(vx - 0.6, vy, vz))
+	_map.spawn_loot("ammo_pack", Vector3(vx + 0.7, vy, vz + 0.4))
+	_map.spawn_loot("herb" if (victim.actor_id % 3 == 0) else "medkit", Vector3(vx, vy, vz - 0.7))
+
 	var k_name: String = killer.actor_name if killer != null else "BLUE ZONE"
-	_hud.show_kill_feed("%s eliminated %s (%s)" % [k_name, victim.actor_name, weapon_used])
+	if killer == _player:
+		_kill_streak += 1
+		_streak_t = 12.0
+		var st_tag := ""
+		if _kill_streak == 2: st_tag = " · DOUBLE KILL!"
+		elif _kill_streak == 3: st_tag = " · TRIPLE KILL!"
+		elif _kill_streak >= 4: st_tag = " · RAMPAGE x%d!" % _kill_streak
+		_hud.show_kill_feed("ELIMINATED %s (%s)%s" % [victim.actor_name, weapon_used, st_tag])
+	else:
+		_hud.show_kill_feed("%s eliminated %s (%s)" % [k_name, victim.actor_name, weapon_used])
 
 	if victim == _player:
 		var alive_cnt := 1
@@ -1274,8 +1334,9 @@ func _update_grenades(delta: float) -> void:
 		var vel: Vector3 = g["vel"] as Vector3
 		vel.y -= 17.5 * delta
 		pos += vel * delta
-		if pos.y <= 0.16:
-			pos.y = 0.16
+		var ground_y: float = KeraniganjMap.get_terrain_height(pos.x, pos.z) + 0.16
+		if pos.y <= ground_y:
+			pos.y = ground_y
 			vel.y = absf(vel.y) * 0.32
 			vel.x *= 0.65
 			vel.z *= 0.65
@@ -1327,17 +1388,30 @@ func _explode_grenade(pos: Vector3, owner: FighterActor, kind: String) -> void:
 
 	var blast := MeshInstance3D.new()
 	var sm := SphereMesh.new()
-	sm.radius = 1.0; sm.height = 2.0
+	sm.radius = 1.1; sm.height = 2.2
 	blast.mesh = sm
 	var bmat := StandardMaterial3D.new()
 	bmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	bmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	bmat.albedo_color = b_spec["glow"] as Color
-	bmat.albedo_color.a = 0.78
+	bmat.albedo_color.a = 0.82
 	blast.material_override = bmat
 	add_child(blast)
 	blast.global_position = pos + Vector3(0.0, 0.6, 0.0)
-	_blasts.append({"node": blast, "mat": bmat, "age": 0.0, "dur": 0.48})
+	_blasts.append({"node": blast, "mat": bmat, "age": 0.0, "dur": 0.52})
+
+	# Ground Shockwave Ring
+	var ring := MeshInstance3D.new()
+	var tm := TorusMesh.new(); tm.inner_radius = 0.7; tm.outer_radius = 1.05
+	ring.mesh = tm; ring.scale.y = 0.18
+	var rmat := StandardMaterial3D.new()
+	rmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	rmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	rmat.albedo_color = Color(1.0, 0.78, 0.34, 0.65)
+	ring.material_override = rmat
+	add_child(ring)
+	ring.global_position = pos + Vector3(0.0, 0.25, 0.0)
+	_blasts.append({"node": ring, "mat": rmat, "age": 0.0, "dur": 0.45})
 
 	if kind == "bomb_acid":
 		for s_i in range(_shields.size() - 1, -1, -1):

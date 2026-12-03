@@ -4,6 +4,7 @@ extends CharacterBody3D
 signal eliminated(victim: FighterActor, killer: FighterActor, weapon_used: String)
 signal shot_fired(shooter: FighterActor, muzzle_pos: Vector3, hit_pos: Vector3, did_hit: bool, dmg_dealt: float, is_hs: bool, show_flash: bool)
 signal melee_swung(attacker: FighterActor, origin: Vector3, dir: Vector3, weapon_id: String, did_hit: bool, dmg_dealt: float)
+signal hit_taken(victim: FighterActor, attacker: FighterActor, dmg_dealt: float)
 
 enum Phase { WARMUP, PLANE, SKYDIVE, PARACHUTE, GROUND, DEAD }
 
@@ -75,6 +76,8 @@ var gun_skin_id: String = "skin_default"
 var crouch_blend: float = 0.0
 var dead_anim_t: float = 0.0
 var spawn_protect_t: float = 0.0
+var _coyote_t: float = 0.0
+var _last_move_input := Vector2.ZERO
 
 var anim_time: float = 0.0
 var eject_delay: float = 2.0
@@ -648,7 +651,7 @@ func step_fighter(delta: float, move_input: Vector2, want_jump: bool, want_fire:
 		else:
 			global_position = active_vehicle.get_seat_position()
 			_pivot.rotation.y = active_vehicle.yaw
-			_update_pose_lod(delta, cam_pos, frame_idx, 0.0, true)
+			_update_pose_lod(delta, cam_pos, frame_idx, 0.0, true, true)
 			return
 
 	if phase == Phase.SKYDIVE or phase == Phase.PARACHUTE:
@@ -671,19 +674,25 @@ func step_fighter(delta: float, move_input: Vector2, want_jump: bool, want_fire:
 		_update_pose_lod(delta, cam_pos, frame_idx, 0.0, false)
 		return
 
-	# River & Lake Swimming Check + Grounded Gravity / Jump
+	# River & Lake Swimming Check + Grounded Gravity / Coyote Jump
 	var th_pre: float = KeraniganjMap.get_terrain_height(global_position.x, global_position.z)
 	var on_bridge: bool = is_on_floor() and global_position.y > KeraniganjMap.WATER_LEVEL + 0.15
 	is_swimming = (phase == Phase.GROUND) and (th_pre < KeraniganjMap.WATER_LEVEL - 0.85) and (global_position.y <= KeraniganjMap.WATER_LEVEL + 0.05) and (not on_bridge)
+	if is_on_floor():
+		_coyote_t = 0.13
+	elif _coyote_t > 0.0:
+		_coyote_t = maxf(0.0, _coyote_t - delta)
+
 	if is_swimming:
 		is_crouching = false
 		velocity.y = 0.0
 	elif not is_on_floor():
 		velocity.y -= 18.5 * delta
 		is_crouching = false
-	elif want_jump and stun_t <= 0.0:
+	if (is_on_floor() or _coyote_t > 0.0) and want_jump and not is_swimming and stun_t <= 0.0:
 		is_crouching = false
-		velocity.y = 7.3
+		_coyote_t = 0.0
+		velocity.y = 7.4
 
 	crouch_blend = lerpf(crouch_blend, 1.0 if is_crouching else 0.0, minf(1.0, delta * 14.0))
 	if _cap_shape != null and _col_cs != null:
@@ -692,15 +701,19 @@ func step_fighter(delta: float, move_input: Vector2, want_jump: bool, want_fire:
 		_col_cs.position.y = h_col * 0.5
 
 	var eff_in: Vector2 = Vector2.ZERO if stun_t > 0.0 else move_input
+	_last_move_input = eff_in
 	var fwd: Vector3 = Vector3(sin(yaw), 0.0, cos(yaw))
 	var right: Vector3 = Vector3(-cos(yaw), 0.0, sin(yaw))
 	var move_world: Vector3 = fwd * eff_in.y + right * eff_in.x
 	var in_mag: float = minf(1.0, eff_in.length())
 	if move_world.length_squared() > 1.0:
 		move_world = move_world.normalized()
+	var is_melee_spd: bool = bool(ArmoryDB.get_weapon(weapon_id).get("melee", false))
 	var base_spd: float = (6.3 if char_id == "jorina" else 5.8) if is_player else 4.1
+	if is_melee_spd and not is_crouching and not is_scoped:
+		base_spd *= 1.12  # Free Fire tactical sprint bonus with Fists / Katana / Jharu!
 	if is_swimming:
-		base_spd = 3.9 if is_player else 3.2
+		base_spd = 4.0 if is_player else 3.3
 	elif is_crouching:
 		base_spd *= 0.56
 	elif is_scoped and is_player:
@@ -741,12 +754,12 @@ func step_fighter(delta: float, move_input: Vector2, want_jump: bool, want_fire:
 	_update_pose_lod(delta, cam_pos, frame_idx, h_spd, is_on_floor())
 
 
-func _update_pose_lod(_delta: float, cam_pos: Vector3, frame_idx: int, h_spd: float, grounded: bool) -> void:
+func _update_pose_lod(_delta: float, cam_pos: Vector3, frame_idx: int, h_spd: float, grounded: bool, driving: bool = false) -> void:
 	if _skeleton == null:
 		return
 	var dist: float = global_position.distance_to(cam_pos)
 	if not is_player:
-		if dist > 36.0:
+		if dist > 38.0:
 			return
 		elif dist > 18.0 and ((frame_idx + actor_id) % 4) != 0:
 			return
@@ -769,7 +782,10 @@ func _update_pose_lod(_delta: float, cam_pos: Vector3, frame_idx: int, h_spd: fl
 		phase == Phase.PARACHUTE,
 		crouch_blend,
 		reload_timer,
-		is_swimming
+		is_swimming,
+		driving,
+		_last_move_input,
+		is_scoped
 	)
 
 
@@ -1035,6 +1051,8 @@ func take_damage(amount: float, attacker: FighterActor, weapon_used: String, is_
 		armor -= absorbed
 		dmg -= absorbed
 	hp -= dmg
+	if dmg > 0.5:
+		hit_taken.emit(self, attacker, dmg)
 	if hp <= 0.0:
 		hp = 0.0
 		set_phase(Phase.DEAD)
