@@ -36,8 +36,11 @@ var _next_radius: float = 90.0
 var _storm_tick_t: float = 0.0
 
 var _tracers: Array[Dictionary] = []
+var _blood_drops: Array[Dictionary] = []
 var _tracer_mat: StandardMaterial3D = null
 var _flash_mat: StandardMaterial3D = null
+var _blood_mat: StandardMaterial3D = null
+var _blood_hs_mat: StandardMaterial3D = null
 var _dmg_popups: Array[Dictionary] = []
 var _grenades: Array[Dictionary] = []
 var _shields: Array[Dictionary] = []
@@ -50,11 +53,23 @@ func _ready() -> void:
 
 	_tracer_mat = StandardMaterial3D.new()
 	_tracer_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	_tracer_mat.albedo_color = Color(1.0, 0.88, 0.36)
+	_tracer_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_tracer_mat.albedo_color = Color(1.0, 0.90, 0.58, 0.35)
 
 	_flash_mat = StandardMaterial3D.new()
 	_flash_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	_flash_mat.albedo_color = Color(1.0, 0.72, 0.16)
+	_flash_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_flash_mat.albedo_color = Color(1.0, 0.86, 0.45, 0.88)
+
+	_blood_mat = StandardMaterial3D.new()
+	_blood_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_blood_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_blood_mat.albedo_color = Color(0.74, 0.04, 0.06, 0.92)
+
+	_blood_hs_mat = StandardMaterial3D.new()
+	_blood_hs_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_blood_hs_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_blood_hs_mat.albedo_color = Color(0.96, 0.08, 0.10, 0.96)
 
 	_map = KeraniganjMap.new()
 	add_child(_map)
@@ -133,7 +148,11 @@ func _connect_hud() -> void:
 	_hud.shield_pressed.connect(_deploy_player_shield)
 	_hud.scope_toggled.connect(func() -> void:
 		_is_scoped = not _is_scoped
+		if _player != null:
+			_player.is_scoped = _is_scoped
 		_hud.set_scoped_visual(_is_scoped)
+		if _is_scoped:
+			_auto_select_scope_enemy()
 	)
 	_hud.jump_pressed.connect(func() -> void:
 		_want_jump_player = true
@@ -199,37 +218,92 @@ func _process(delta: float) -> void:
 			sens = float(GameState.settings.get("scope_sens", 0.75))
 		_player.yaw -= l_delta.x * 0.0046 * sens
 		_player.aim_pitch = clampf(_player.aim_pitch - l_delta.y * 0.0042 * sens, -0.82, 0.78)
-		# Free Fire Soft Aim-Assist while firing or scoped
-		if _hud.is_firing_held or _is_scoped:
+		# Free Fire Soft Horizontal Assist ONLY when holding fire without actively swiping away (never fights vertical head drag!)
+		if _hud.is_firing_held and l_delta.length_squared() < 1.2:
 			_apply_soft_aim_assist(dt)
 		if _player._pivot != null:
 			_player._pivot.rotation.y = _player.yaw
-		var bloom: float = clampf(_player.fire_pulse * 8.0 + Vector2(_player.velocity.x, _player.velocity.z).length() * 0.8, 0.0, 12.0)
+		var bloom: float = clampf(_player.fire_pulse * 6.5 + Vector2(_player.velocity.x, _player.velocity.z).length() * 0.6, 0.0, 10.0)
 		_hud.set_crosshair_bloom(bloom)
 	_update_damage_popups(dt)
+	_update_blood_drops(dt)
 	_update_camera(dt)
 	_update_player_crosshair_ray()
+
+
+func _has_los_to_point(from_pt: Vector3, to_pt: Vector3, target: FighterActor) -> bool:
+	if not is_inside_tree():
+		return false
+	var space_st: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state
+	var qp := PhysicsRayQueryParameters3D.create(from_pt, to_pt)
+	qp.exclude = [_player.get_rid()]
+	var hit: Dictionary = space_st.intersect_ray(qp)
+	if hit.is_empty():
+		return true
+	return hit.get("collider") == target
+
+
+func _auto_select_scope_enemy() -> void:
+	if _player == null or (_player.phase != FighterActor.Phase.GROUND and _player.phase != FighterActor.Phase.WARMUP):
+		return
+	var wp_rng: float = clampf(float(ArmoryDB.get_weapon(_player.weapon_id).get("rng", 65.0)), 24.0, 110.0)
+	var ap: float = _player.aim_pitch
+	var y: float = _player.yaw
+	var cam_fwd := Vector3(sin(y) * cos(ap), sin(ap), cos(y) * cos(ap)).normalized()
+	var eye_pt: Vector3 = _player.global_position + Vector3(0.0, 1.56, 0.0)
+	var best_score: float = -1.0
+	var best_target: FighterActor = null
+	for a in _actors:
+		if a == _player or (a.phase != FighterActor.Phase.GROUND and a.phase != FighterActor.Phase.WARMUP):
+			continue
+		if a.spawn_protect_t > 0.0:
+			continue
+		var chest_pos: Vector3 = a.global_position + Vector3(0.0, 1.05, 0.0)
+		var d: float = eye_pt.distance_to(chest_pos)
+		if d < 1.5 or d > wp_rng:
+			continue
+		var dir: Vector3 = (chest_pos - eye_pt) / d
+		var dp: float = cam_fwd.dot(dir)
+		if dp < 0.895:  # ~26.5 degree search cone around crosshair
+			continue
+		if not _has_los_to_point(eye_pt, chest_pos, a):
+			continue
+		var score: float = dp - d * 0.0008
+		if score > best_score:
+			best_score = score
+			best_target = a
+	if best_target == null:
+		return
+	# Strictly lock onto enemy CHEST/BODY center (1.05m) so initial auto-scope lands body shots, leaving full freedom to swipe up for headshot!
+	var target_chest: Vector3 = best_target.global_position + Vector3(0.0, 1.05, 0.0)
+	var yaw0: float = atan2(target_chest.x - _player.global_position.x, target_chest.z - _player.global_position.z)
+	var right0 := Vector3(-cos(yaw0), 0.0, sin(yaw0))
+	var cam_pivot: Vector3 = _player.global_position + Vector3(0.0, 1.56, 0.0) + right0 * 0.50
+	var to_c: Vector3 = target_chest - cam_pivot
+	_player.yaw = atan2(to_c.x, to_c.z)
+	var horiz: float = Vector2(to_c.x, to_c.z).length()
+	_player.aim_pitch = clampf(atan2(to_c.y, maxf(0.5, horiz)), -0.82, 0.78)
 
 
 func _apply_soft_aim_assist(dt: float) -> void:
 	if _player.phase != FighterActor.Phase.GROUND and _player.phase != FighterActor.Phase.WARMUP:
 		return
 	var aim_fwd := Vector3(sin(_player.yaw), 0.0, cos(_player.yaw)).normalized()
-	var best_dot: float = 0.992  # ~7 degree cone around crosshair
+	var best_dot: float = 0.994  # ~6 degree horizontal assist cone around body
 	var best_yaw: float = _player.yaw
 	for a in _actors:
 		if a == _player or (a.phase != FighterActor.Phase.GROUND and a.phase != FighterActor.Phase.WARMUP):
 			continue
 		var d: float = _player.global_position.distance_to(a.global_position)
-		if d > 48.0 or d < 1.5:
+		if d > 52.0 or d < 1.5:
 			continue
 		var dir2 := Vector3(a.global_position.x - _player.global_position.x, 0.0, a.global_position.z - _player.global_position.z).normalized()
 		var dp: float = aim_fwd.dot(dir2)
 		if dp > best_dot:
 			best_dot = dp
 			best_yaw = atan2(dir2.x, dir2.z)
-	if best_dot > 0.992:
-		_player.yaw = lerp_angle(_player.yaw, best_yaw, minf(1.0, dt * 3.2))
+	if best_dot > 0.994:
+		_player.yaw = lerp_angle(_player.yaw, best_yaw, minf(1.0, dt * 2.8))
 
 
 func _update_player_crosshair_ray() -> void:
@@ -237,11 +311,15 @@ func _update_player_crosshair_ray() -> void:
 		return
 	var space_st: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state
 	var cam_pos: Vector3 = _camera.global_position
-	var cam_fwd: Vector3 = -_camera.global_transform.basis.z
-	var far_pt: Vector3 = cam_pos + cam_fwd * 120.0
-	var qp := PhysicsRayQueryParameters3D.create(cam_pos + cam_fwd * 1.5, far_pt)
+	var cam_fwd: Vector3 = (-_camera.global_transform.basis.z).normalized()
+	var start_offset: float = 1.95 if _is_scoped else 3.55
+	var ray_o: Vector3 = cam_pos + cam_fwd * minf(start_offset, 2.2)
+	var far_pt: Vector3 = ray_o + cam_fwd * 140.0
+	var qp := PhysicsRayQueryParameters3D.create(ray_o, far_pt)
 	qp.exclude = [_player.get_rid()]
 	var hit: Dictionary = space_st.intersect_ray(qp)
+	_player.aim_ray_origin = ray_o
+	_player.aim_ray_dir = cam_fwd
 	_player.aim_world_target = hit["position"] as Vector3 if not hit.is_empty() else far_pt
 	_player.has_aim_target = true
 
@@ -591,8 +669,8 @@ func _update_camera(delta: float) -> void:
 		var hp: Vector3 = hit["position"] as Vector3
 		final_cam = cam_pivot.lerp(hp, 0.85)
 
-	_camera.global_position = _camera.global_position.lerp(final_cam, minf(1.0, delta * 24.0))
-	var look_target: Vector3 = cam_pivot + aim_fwd * 28.0
+	_camera.global_position = _camera.global_position.lerp(final_cam, minf(1.0, delta * (36.0 if _is_scoped else 26.0)))
+	var look_target: Vector3 = cam_pivot + aim_fwd * 95.0
 	_camera.look_at(look_target, Vector3.UP)
 
 
@@ -625,9 +703,11 @@ func _update_hud_banner() -> void:
 
 
 func _on_melee_swung(attacker: FighterActor, origin: Vector3, dir: Vector3, w_id: String, did_hit: bool, dmg_dealt: float) -> void:
+	if did_hit:
+		_spawn_blood_effect(origin + dir * 1.45, -dir, false)
 	if attacker == _player and did_hit:
 		_hud.flash_hit_marker(false)
-		_spawn_dmg_popup(origin + dir * 2.0 + Vector3(0.0, 0.4, 0.0), dmg_dealt, false)
+		_spawn_dmg_popup(origin + dir * 1.65 + Vector3(0.0, 0.35, 0.0), dmg_dealt, false)
 	# Pure melee arc/whack visual — NO bullets!
 	var arc := MeshInstance3D.new()
 	var sp := ArmoryDB.get_weapon(w_id)
@@ -661,49 +741,88 @@ func _on_melee_swung(attacker: FighterActor, origin: Vector3, dir: Vector3, w_id
 	_tracers.append({"node": arc, "ttl": 0.14})
 
 
-func _on_shot_fired(shooter: FighterActor, origin: Vector3, hit_pos: Vector3, did_hit: bool, dmg_dealt: float, is_hs: bool) -> void:
+func _on_shot_fired(shooter: FighterActor, muzzle_pos: Vector3, hit_pos: Vector3, did_hit: bool, dmg_dealt: float, is_hs: bool, show_flash: bool) -> void:
+	var seg: Vector3 = hit_pos - muzzle_pos
+	var len_s: float = seg.length()
+	var dir: Vector3 = seg / maxf(0.01, len_s)
+	if did_hit:
+		_spawn_blood_effect(hit_pos, -dir, is_hs)
 	if shooter == _player and did_hit:
 		_hud.flash_hit_marker(is_hs)
-		_spawn_dmg_popup(hit_pos + Vector3(0.0, 0.35, 0.0), dmg_dealt, is_hs)
-	var seg: Vector3 = hit_pos - origin
-	var len_s: float = seg.length()
-	if len_s < 0.2:
+		_spawn_dmg_popup(hit_pos + Vector3(0.0, 0.28, 0.0), dmg_dealt, is_hs)
+	if len_s < 0.15:
 		return
-	var dir: Vector3 = seg / len_s
-	# Muzzle flash burst on shooter gun tip (for close visible shots)
-	if shooter == _player or (_camera != null and origin.distance_to(_camera.global_position) < 42.0):
+	# Small subtle flash ONLY right at gun barrel tip (never spamming orbs everywhere)
+	if show_flash and (shooter == _player or (_camera != null and muzzle_pos.distance_to(_camera.global_position) < 38.0)):
 		var flash := MeshInstance3D.new()
 		var fm := SphereMesh.new()
-		fm.radius = 0.10; fm.height = 0.20
+		fm.radius = 0.042; fm.height = 0.084
 		flash.mesh = fm
 		flash.material_override = _flash_mat
 		add_child(flash)
-		flash.global_position = origin + dir * 0.45
-		_tracers.append({"node": flash, "ttl": 0.05})
+		flash.global_position = muzzle_pos
+		_tracers.append({"node": flash, "ttl": 0.032})
 
-	var beam := MeshInstance3D.new()
-	var bm := BoxMesh.new()
-	bm.size = Vector3(0.032, 0.032, minf(len_s, 45.0))
-	beam.mesh = bm
-	beam.material_override = _tracer_mat
-	add_child(beam)
-	beam.global_position = origin.lerp(hit_pos, 0.5)
-	beam.look_at(hit_pos, Vector3.UP)
-	_tracers.append({"node": beam, "ttl": 0.07})
+	if show_flash:
+		var beam := MeshInstance3D.new()
+		var bm := BoxMesh.new()
+		bm.size = Vector3(0.012, 0.012, minf(len_s, 36.0))
+		beam.mesh = bm
+		beam.material_override = _tracer_mat
+		add_child(beam)
+		beam.global_position = muzzle_pos.lerp(hit_pos, 0.5)
+		beam.look_at(hit_pos, Vector3.UP)
+		_tracers.append({"node": beam, "ttl": 0.045})
+
+
+func _spawn_blood_effect(pos: Vector3, out_dir: Vector3, is_hs: bool) -> void:
+	var count: int = 7 if is_hs else 5
+	var bmat: StandardMaterial3D = _blood_hs_mat if is_hs else _blood_mat
+	for _i in count:
+		var drop := MeshInstance3D.new()
+		var sm := SphereMesh.new()
+		var rad: float = randf_range(0.030, 0.058) if is_hs else randf_range(0.022, 0.044)
+		sm.radius = rad; sm.height = rad * 2.0
+		drop.mesh = sm
+		drop.material_override = bmat
+		add_child(drop)
+		drop.global_position = pos + Vector3(randf_range(-0.08, 0.08), randf_range(-0.08, 0.08), randf_range(-0.08, 0.08))
+		var vel: Vector3 = (out_dir * randf_range(1.2, 2.8) + Vector3(randf_range(-1.8, 1.8), randf_range(0.6, 2.6), randf_range(-1.8, 1.8)))
+		_blood_drops.append({"node": drop, "vel": vel, "ttl": randf_range(0.24, 0.36)})
+
+
+func _update_blood_drops(delta: float) -> void:
+	for i in range(_blood_drops.size() - 1, -1, -1):
+		var bd: Dictionary = _blood_drops[i]
+		var ttl: float = float(bd["ttl"]) - delta
+		bd["ttl"] = ttl
+		var vel: Vector3 = bd["vel"] as Vector3
+		vel.y -= 13.5 * delta
+		bd["vel"] = vel
+		var dn := bd["node"] as Node3D
+		if dn != null and is_instance_valid(dn):
+			dn.global_position += vel * delta
+		if ttl <= 0.0:
+			if dn != null and is_instance_valid(dn):
+				dn.queue_free()
+			_blood_drops.remove_at(i)
 
 
 func _spawn_dmg_popup(pos: Vector3, dmg: float, is_hs: bool) -> void:
 	if dmg <= 0.5:
 		return
 	var lbl := Label3D.new()
-	lbl.text = "%d!" % int(round(dmg)) if is_hs else "%d" % int(round(dmg))
-	lbl.font_size = 54 if is_hs else 40
-	lbl.modulate = Color(1.0, 0.20, 0.16) if is_hs else Color(1.0, 0.92, 0.36)
+	var dmg_i: int = maxi(1, int(round(dmg)))
+	lbl.text = "%d!" % dmg_i if is_hs else "%d" % dmg_i
+	lbl.font_size = 58 if is_hs else 42
+	lbl.outline_size = 10 if is_hs else 7
+	lbl.outline_modulate = Color(0.05, 0.05, 0.05, 0.96)
+	lbl.modulate = Color(1.0, 0.14, 0.14) if is_hs else Color(1.0, 0.94, 0.44)
 	lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	lbl.no_depth_test = true
 	add_child(lbl)
-	lbl.global_position = pos + Vector3(randf_range(-0.25, 0.25), 0.2, randf_range(-0.25, 0.25))
-	_dmg_popups.append({"node": lbl, "ttl": 0.68})
+	lbl.global_position = pos + Vector3(randf_range(-0.18, 0.18), 0.16, randf_range(-0.18, 0.18))
+	_dmg_popups.append({"node": lbl, "ttl": 0.65})
 
 
 func _update_damage_popups(delta: float) -> void:

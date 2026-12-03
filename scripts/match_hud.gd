@@ -195,12 +195,12 @@ func _input(event: InputEvent) -> void:
 			if role == "joy":
 				_update_joystick(d.position)
 			elif role == "fire":
-				var rel_f: Vector2 = d.relative.clamp(Vector2(-75.0, -75.0), Vector2(75.0, 75.0))
-				if rel_f.length_squared() > 0.12:
-					look_delta += rel_f * 1.12
+				var rel_f: Vector2 = d.relative.clamp(Vector2(-85.0, -85.0), Vector2(85.0, 85.0))
+				if rel_f.length_squared() > 0.015:
+					look_delta += Vector2(rel_f.x * 1.0, rel_f.y * 1.18)
 			elif role == "look":
-				var rel_l: Vector2 = d.relative.clamp(Vector2(-75.0, -75.0), Vector2(75.0, 75.0))
-				if rel_l.length_squared() > 0.12:
+				var rel_l: Vector2 = d.relative.clamp(Vector2(-85.0, -85.0), Vector2(85.0, 85.0))
+				if rel_l.length_squared() > 0.015:
 					look_delta += rel_l
 
 	# Ignore touch-emulated synthetic mouse events (device == -1) so multi-touch NEVER collides!
@@ -755,14 +755,23 @@ class _CrosshairView extends Control:
 			queue_redraw()
 
 	func _draw() -> void:
-		var gap: float = (4.0 if scoped else 6.0) + bloom
-		var tick: float = 9.0
-		var col := Color(1.0, 0.32, 0.28, 0.96) if scoped else Color(1.0, 1.0, 1.0, 0.94)
-		draw_circle(Vector2.ZERO, 2.2 if scoped else 1.5, Color(1.0, 0.22, 0.18, 0.92))
+		var gap: float = (3.5 if scoped else 5.5) + bloom
+		var tick: float = 8.5
+		var col := Color(1.0, 0.34, 0.28, 0.96) if scoped else Color(1.0, 1.0, 1.0, 0.94)
+		draw_circle(Vector2.ZERO, 2.4 if scoped else 1.7, Color(1.0, 0.18, 0.16, 0.96))
 		draw_rect(Rect2(-gap - tick, -1.0, tick, 2.0), col)
 		draw_rect(Rect2(gap, -1.0, tick, 2.0), col)
 		draw_rect(Rect2(-1.0, -gap - tick, 2.0, tick), col)
 		draw_rect(Rect2(-1.0, gap, 2.0, tick), col)
+		if hit_t > 0.0:
+			var a: float = clampf(hit_t * 4.5, 0.0, 1.0)
+			var h_col := Color(1.0, 0.14, 0.14, a) if hit_hs else Color(1.0, 0.88, 0.34, a)
+			var w: float = 2.6 if hit_hs else 1.8
+			var r0: float = 6.0
+			var r1: float = 15.0 if hit_hs else 12.0
+			for sx in [-1.0, 1.0]:
+				for sy in [-1.0, 1.0]:
+					draw_line(Vector2(sx * r0, sy * r0), Vector2(sx * r1, sy * r1), h_col, w)
 		if hit_t > 0.0:
 			var hc := Color(1.0, 0.20, 0.14, minf(1.0, hit_t * 5.0)) if hit_hs else Color(1.0, 0.85, 0.22, minf(1.0, hit_t * 5.0))
 			draw_line(Vector2(-11, -11), Vector2(-4, -4), hc, 2.4)

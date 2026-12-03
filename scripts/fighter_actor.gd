@@ -2,7 +2,7 @@ class_name FighterActor
 extends CharacterBody3D
 
 signal eliminated(victim: FighterActor, killer: FighterActor, weapon_used: String)
-signal shot_fired(shooter: FighterActor, origin: Vector3, hit_pos: Vector3, did_hit: bool, dmg_dealt: float, is_hs: bool)
+signal shot_fired(shooter: FighterActor, muzzle_pos: Vector3, hit_pos: Vector3, did_hit: bool, dmg_dealt: float, is_hs: bool, show_flash: bool)
 signal melee_swung(attacker: FighterActor, origin: Vector3, dir: Vector3, weapon_id: String, did_hit: bool, dmg_dealt: float)
 
 enum Phase { WARMUP, PLANE, SKYDIVE, PARACHUTE, GROUND, DEAD }
@@ -58,7 +58,10 @@ var fire_pulse: float = 0.0
 var aim_pitch: float = 0.0
 var yaw: float = 0.0
 var aim_world_target: Vector3 = Vector3.ZERO
+var aim_ray_origin: Vector3 = Vector3.ZERO
+var aim_ray_dir: Vector3 = Vector3.FORWARD
 var has_aim_target: bool = false
+var is_scoped: bool = false
 var spawn_protect_t: float = 0.0
 
 var anim_time: float = 0.0
@@ -483,6 +486,89 @@ func _update_pose_lod(_delta: float, cam_pos: Vector3, frame_idx: int, h_spd: fl
 	)
 
 
+func _get_muzzle_tip(aim_dir: Vector3, st: Dictionary) -> Vector3:
+	var right := Vector3(-cos(yaw), 0.0, sin(yaw))
+	var gun_len: float = clampf(float(st.get("len", 0.45)), 0.30, 0.90)
+	return global_position + Vector3(0.0, 1.35, 0.0) + right * 0.22 + aim_dir * (gun_len * 0.85)
+
+
+func _ray_sphere_dist(ro: Vector3, rd: Vector3, center: Vector3, radius: float) -> float:
+	var oc: Vector3 = ro - center
+	var b: float = oc.dot(rd)
+	var c: float = oc.dot(oc) - radius * radius
+	var disc: float = b * b - c
+	if disc < 0.0:
+		return -1.0
+	var t: float = -b - sqrt(disc)
+	return t if t > 0.0 else (-b + sqrt(disc) if (-b + sqrt(disc)) > 0.0 else -1.0)
+
+
+func _trace_player_bullet(ray_o: Vector3, dir: Vector3, rng_len: float, muzzle: Vector3, space_state: PhysicsDirectSpaceState3D, all_actors: Array) -> Dictionary:
+	# 1. Check wall/cover distance along camera crosshair ray first
+	var end_pt: Vector3 = ray_o + dir * rng_len
+	var qp := PhysicsRayQueryParameters3D.create(ray_o, end_pt)
+	qp.exclude = [get_rid()]
+	var hit: Dictionary = space_state.intersect_ray(qp)
+	var hit_pt: Vector3 = end_pt
+	var best_t: float = rng_len
+	var best_target: FighterActor = null
+	var best_is_hs: bool = false
+	var best_zone_mult: float = 1.0
+
+	if not hit.is_empty():
+		var col: Object = hit.get("collider")
+		var hp_pos: Vector3 = hit["position"] as Vector3
+		var ray_t: float = ray_o.distance_to(hp_pos)
+		if col is FighterActor:
+			var t_actor := col as FighterActor
+			if (t_actor.phase == Phase.GROUND or t_actor.phase == Phase.WARMUP) and t_actor.spawn_protect_t <= 0.0:
+				best_t = ray_t
+				best_target = t_actor
+				hit_pt = hp_pos
+				var ly: float = hp_pos.y - t_actor.global_position.y
+				if ly >= 1.34:
+					best_is_hs = true
+				elif ly < 0.76:
+					best_zone_mult = 0.78
+		else:
+			best_t = ray_t
+			hit_pt = hp_pos
+
+	# 2. Precise Head-Sphere + Upper-Torso refinement so edges of head don't clip off capsule curve
+	var wall_limit: float = best_t if best_target == null else best_t + 0.35
+	for a in all_actors:
+		if a == self or not (a is FighterActor):
+			continue
+		var fa := a as FighterActor
+		if (fa.phase != Phase.GROUND and fa.phase != Phase.WARMUP) or fa.spawn_protect_t > 0.0:
+			continue
+		var head_c: Vector3 = fa.global_position + Vector3(0.0, 1.50, 0.0)
+		var th: float = _ray_sphere_dist(ray_o, dir, head_c, 0.25)
+		if th > 0.4 and th <= wall_limit:
+			var cand_pt: Vector3 = ray_o + dir * th
+			var los_q := PhysicsRayQueryParameters3D.create(muzzle, cand_pt)
+			los_q.exclude = [get_rid()]
+			var los_h: Dictionary = space_state.intersect_ray(los_q)
+			if los_h.is_empty() or los_h.get("collider") == fa:
+				wall_limit = th
+				best_t = th
+				best_target = fa
+				best_is_hs = true
+				best_zone_mult = 1.0
+				hit_pt = cand_pt
+
+	# 3. Verify muzzle-to-target wall LOS when hitting via camera ray
+	if best_target != null and not best_is_hs:
+		var m_q := PhysicsRayQueryParameters3D.create(muzzle, hit_pt)
+		m_q.exclude = [get_rid()]
+		var m_h: Dictionary = space_state.intersect_ray(m_q)
+		if not m_h.is_empty() and m_h.get("collider") != best_target:
+			hit_pt = m_h["position"] as Vector3
+			best_target = null
+
+	return {"target": best_target, "hit_pt": hit_pt, "is_hs": best_is_hs, "zone_mult": best_zone_mult, "dist": best_t}
+
+
 func _perform_fire(space_state: PhysicsDirectSpaceState3D, all_actors: Array) -> void:
 	var st: Dictionary = ArmoryDB.get_weapon(weapon_id)
 	var is_melee: bool = bool(st.get("melee", false))
@@ -504,10 +590,10 @@ func _perform_fire(space_state: PhysicsDirectSpaceState3D, all_actors: Array) ->
 	if is_player:
 		GameState.play_sfx(self, str(st.get("sfx", "gun")))
 
-	var muzzle: Vector3 = global_position + Vector3(0.0, 1.38, 0.0)
 	var aim_dir: Vector3 = Vector3(sin(yaw) * cos(aim_pitch), sin(aim_pitch), cos(yaw) * cos(aim_pitch)).normalized()
-	if is_player and has_aim_target and muzzle.distance_to(aim_world_target) > 1.2:
-		aim_dir = (aim_world_target - muzzle).normalized()
+	if is_player and has_aim_target:
+		aim_dir = aim_ray_dir.normalized()
+	var muzzle: Vector3 = _get_muzzle_tip(aim_dir, st)
 
 	if is_melee:
 		# Strictly melee swing / stick whack / katana slash — ZERO bullets!
@@ -526,15 +612,17 @@ func _perform_fire(space_state: PhysicsDirectSpaceState3D, all_actors: Array) ->
 				best_victim = fa
 		var m_dmg_dealt: float = 0.0
 		if best_victim != null:
-			m_dmg_dealt = float(st.get("dmg", 45.0))
+			var raw_m: float = float(st.get("dmg", 45.0))
 			if not is_player:
-				m_dmg_dealt *= 0.28 if best_victim.is_player else 0.55
-			best_victim.take_damage(m_dmg_dealt, self, str(st["name"]))
+				raw_m *= 0.28 if best_victim.is_player else 0.55
+			m_dmg_dealt = best_victim.take_damage(raw_m, self, str(st["name"]), false)
 		melee_swung.emit(self, muzzle, aim_dir, weapon_id, best_victim != null, m_dmg_dealt)
 		return
 
 	var rng_len: float = float(st.get("rng", 60.0))
 	var spread: float = float(st.get("spread", 0.02))
+	if is_player and is_scoped:
+		spread *= 0.35
 	var bot_bias := Vector3.ZERO
 	if not is_player:
 		# Fair Battle Royale AI: realistic spray scatter + lag behind moving player
@@ -542,43 +630,84 @@ func _perform_fire(space_state: PhysicsDirectSpaceState3D, all_actors: Array) ->
 		bot_bias = Vector3(bot_miss_bias.x, bot_miss_bias.y, -bot_miss_bias.x * 0.5)
 	var pellets: int = int(st.get("pellets", 1))
 	var base_dmg: float = float(st.get("dmg", 25.0))
-	var head_mult: float = float(st.get("head", 1.8)) if is_player else 1.0
-	for _p in pellets:
-		var dir: Vector3 = (aim_dir + bot_bias + Vector3(randf_range(-spread, spread), randf_range(-spread, spread), randf_range(-spread, spread))).normalized()
-		var end_pt: Vector3 = muzzle + dir * rng_len
-		var qp := PhysicsRayQueryParameters3D.create(muzzle, end_pt)
-		qp.exclude = [get_rid()]
-		var hit: Dictionary = space_state.intersect_ray(qp)
-		var hit_pt: Vector3 = end_pt
-		var hit_enemy: bool = false
-		var final_dmg: float = 0.0
+	var head_mult: float = float(st.get("head", 2.0)) if is_player else 1.0
+
+	# Aggregate hits per target so multi-pellet shotguns emit one clean damage popup & one muzzle flash!
+	var victim_dmg_sum := {}
+	for p_i in pellets:
+		var sp_x: float = randf_range(-spread, spread)
+		var sp_y: float = randf_range(-spread, spread)
+		var sp_z: float = randf_range(-spread, spread)
+		var hit_pt: Vector3
+		var hit_target: FighterActor = null
 		var is_hs: bool = false
-		if not hit.is_empty():
-			hit_pt = hit["position"] as Vector3
-			var col: Object = hit.get("collider")
-			if col is FighterActor:
-				var target := col as FighterActor
-				if (target.phase == Phase.GROUND or target.phase == Phase.WARMUP) and target.spawn_protect_t <= 0.0:
-					hit_enemy = true
-					is_hs = is_player and (hit_pt.y >= target.global_position.y + 1.40)
-					var power_scale: float = 1.0 if is_player else (0.22 if target.is_player else 0.55)
-					final_dmg = base_dmg * power_scale * (head_mult if is_hs else 1.0)
-					target.take_damage(final_dmg, self, str(st["name"]) + (" [HEADSHOT]" if is_hs else ""))
-		shot_fired.emit(self, muzzle, hit_pt, hit_enemy, final_dmg, is_hs)
+		var zone_mult: float = 1.0
+		var hit_dist: float = rng_len
+
+		if is_player and has_aim_target:
+			var cam_dir: Vector3 = (aim_ray_dir + Vector3(sp_x, sp_y, sp_z)).normalized()
+			var res: Dictionary = _trace_player_bullet(aim_ray_origin, cam_dir, rng_len, muzzle, space_state, all_actors)
+			hit_target = res["target"] as FighterActor
+			hit_pt = res["hit_pt"] as Vector3
+			is_hs = bool(res["is_hs"])
+			zone_mult = float(res["zone_mult"])
+			hit_dist = float(res["dist"])
+		else:
+			var dir: Vector3 = (aim_dir + bot_bias + Vector3(sp_x, sp_y, sp_z)).normalized()
+			var end_pt: Vector3 = muzzle + dir * rng_len
+			var qp := PhysicsRayQueryParameters3D.create(muzzle, end_pt)
+			qp.exclude = [get_rid()]
+			var hit: Dictionary = space_state.intersect_ray(qp)
+			hit_pt = end_pt
+			if not hit.is_empty():
+				hit_pt = hit["position"] as Vector3
+				hit_dist = muzzle.distance_to(hit_pt)
+				var col: Object = hit.get("collider")
+				if col is FighterActor:
+					var target := col as FighterActor
+					if (target.phase == Phase.GROUND or target.phase == Phase.WARMUP) and target.spawn_protect_t <= 0.0:
+						hit_target = target
+
+		if hit_target != null:
+			var power_scale: float = 1.0 if is_player else (0.22 if hit_target.is_player else 0.55)
+			var dist_falloff: float = 1.0
+			if hit_dist > rng_len * 0.55:
+				dist_falloff = clampf(1.0 - ((hit_dist - rng_len * 0.55) / maxf(1.0, rng_len * 0.45)) * 0.35, 0.65, 1.0)
+			var raw_dmg: float = base_dmg * power_scale * dist_falloff * (head_mult if is_hs else zone_mult)
+			var actual_dmg: float = hit_target.take_damage(raw_dmg, self, str(st["name"]) + (" [HEADSHOT]" if is_hs else ""), is_hs)
+			var tid: int = hit_target.get_instance_id()
+			if not victim_dmg_sum.has(tid):
+				victim_dmg_sum[tid] = {"dmg": 0.0, "hs": false, "pos": hit_pt}
+			victim_dmg_sum[tid]["dmg"] = float(victim_dmg_sum[tid]["dmg"]) + actual_dmg
+			if is_hs:
+				victim_dmg_sum[tid]["hs"] = true
+				victim_dmg_sum[tid]["pos"] = hit_pt
+			if pellets == 1:
+				shot_fired.emit(self, muzzle, hit_pt, true, actual_dmg, is_hs, p_i == 0)
+		else:
+			if pellets == 1 or p_i == 0:
+				shot_fired.emit(self, muzzle, hit_pt, false, 0.0, false, p_i == 0)
+
+	if pellets > 1:
+		var emitted_flash: bool = false
+		for tid in victim_dmg_sum.keys():
+			var rec: Dictionary = victim_dmg_sum[tid]
+			shot_fired.emit(self, muzzle, rec["pos"] as Vector3, true, float(rec["dmg"]), bool(rec["hs"]), not emitted_flash)
+			emitted_flash = true
 
 
-func take_damage(amount: float, attacker: FighterActor, weapon_used: String) -> void:
+func take_damage(amount: float, attacker: FighterActor, weapon_used: String, is_hs: bool = false) -> float:
 	if phase == Phase.DEAD or spawn_protect_t > 0.0:
-		return
+		return 0.0
 	if phase == Phase.WARMUP:
 		fire_pulse = 0.4
-		return
+		return amount
 	var dmg: float = amount
 	# Herbal Gaja Sabzi buff: 50% Damage Reduction from ANY damage source for 60s!
 	if dmg_reduction_t > 0.0:
 		dmg *= 0.50
-	if armor > 0.0:
-		var absorbed: float = minf(armor, dmg * 0.38)
+	if armor > 0.0 and not is_hs:
+		var absorbed: float = minf(armor, dmg * 0.36)
 		armor -= absorbed
 		dmg -= absorbed
 	hp -= dmg
@@ -588,3 +717,4 @@ func take_damage(amount: float, attacker: FighterActor, weapon_used: String) -> 
 		if attacker != null and attacker != self:
 			attacker.kills += 1
 		eliminated.emit(self, attacker, weapon_used)
+	return dmg
