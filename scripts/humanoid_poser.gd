@@ -13,7 +13,7 @@ const GUN_PATHS := {
 
 # Target length, stock overhang behind right hand, grip vertical offset, left-hand foregrip distance
 const GUN_SPECS := {
-	"jharu": {"len": 0.96, "back": 0.22, "grip_y": 0.0, "fore_dist": 0.0, "center_y": true},
+	"jharu": {"len": 1.06, "back": 0.34, "grip_y": 0.0, "fore_dist": 0.0, "center_y": true},
 	"ak47": {"len": 0.72, "back": 0.22, "grip_y": 0.02, "fore_dist": 0.26},
 	"ump": {"len": 0.56, "back": 0.16, "grip_y": 0.01, "fore_dist": 0.22},
 	"groza": {"len": 0.62, "back": 0.22, "grip_y": 0.01, "fore_dist": 0.22},
@@ -46,7 +46,18 @@ static func compute_aabb(node: Node3D, parent_xform: Transform3D = Transform3D.I
 	return {"ok": has_box, "box": combined}
 
 
-static func normalize_character_height(model: Node3D, target_height: float = 1.76) -> float:
+static func stop_all_animations(node: Node) -> void:
+	if node == null:
+		return
+	if node is AnimationPlayer:
+		var ap := node as AnimationPlayer
+		ap.stop(true)
+		ap.active = false
+	for child in node.get_children():
+		stop_all_animations(child)
+
+
+static func normalize_character_height(model: Node3D, target_height: float = 1.72) -> float:
 	model.scale = Vector3.ONE
 	model.position = Vector3.ZERO
 
@@ -55,7 +66,13 @@ static func normalize_character_height(model: Node3D, target_height: float = 1.7
 		skel.force_update_all_bone_transforms()
 		var min_y: float = 99999.0
 		var max_y: float = -99999.0
+		var has_head_top: bool = false
 		for i in skel.get_bone_count():
+			var bname: String = skel.get_bone_name(i).to_lower()
+			if "camera" in bname or "hlp_" in bname or bname.begins_with("root") or "rootjoint" in bname:
+				continue
+			if "headtop" in bname:
+				has_head_top = true
 			var bone_pos_skel: Vector3 = skel.get_bone_global_pose(i).origin
 			# Transform through Skeleton3D and any scaled/rotated Armature parents into model space
 			var cur: Node = skel
@@ -68,12 +85,12 @@ static func normalize_character_height(model: Node3D, target_height: float = 1.7
 			max_y = maxf(max_y, p.y)
 
 		var skel_h: float = max_y - min_y
-		if skel_h > 0.2:
-			# Add ~0.07m for boot sole thickness below foot bones & hair above head bone
-			var full_h: float = skel_h + 0.07
+		if skel_h > 0.005:
+			var full_h: float = skel_h * (1.07 if has_head_top else 1.15)
+			var sole_margin: float = skel_h * 0.055
 			var s: float = target_height / full_h
 			model.scale = Vector3.ONE * s
-			var base_y: float = -(min_y - 0.05) * s
+			var base_y: float = -(min_y - sole_margin) * s
 			model.position.y = base_y
 			return base_y
 
@@ -109,6 +126,7 @@ static func build_normalized_gun(weapon_id: String) -> Node3D:
 		return holder
 
 	var gun_root := inst as Node3D
+	stop_all_animations(gun_root)
 	# Rotate -PI/2 on Y so +X barrel points forward along +Z
 	gun_root.rotation.y = -PI * 0.5
 	holder.add_child(gun_root)
@@ -150,34 +168,98 @@ static func find_skeleton(root: Node) -> Skeleton3D:
 	return null
 
 
+static func _find_bone_smart(skel: Skeleton3D, exact_names: Array, sub_patterns: Array) -> int:
+	for name_cand in exact_names:
+		var idx: int = skel.find_bone(str(name_cand))
+		if idx != -1:
+			return idx
+
+	var count: int = skel.get_bone_count()
+	for pat in sub_patterns:
+		var pat_l: String = str(pat).to_lower()
+		var best_idx: int = -1
+		var best_len: int = 9999
+		for i in count:
+			var bname: String = skel.get_bone_name(i).to_lower()
+			if "twist" in bname or "roll" in bname or "forearm1" in bname or "forearm2" in bname or "_end" in bname or "steps" in bname or "ref_" in bname:
+				continue
+			if "thumb" in bname or "index" in bname or "middle" in bname or "ring" in bname or "pinky" in bname or "finger" in bname:
+				continue
+			if "fore" in bname and not ("fore" in pat_l):
+				continue
+			if pat_l in bname and bname.length() < best_len:
+				best_idx = i
+				best_len = bname.length()
+		if best_idx != -1:
+			return best_idx
+	return -1
+
+
 static func cache_bones(skel: Skeleton3D) -> Dictionary:
 	var result: Dictionary = {}
 	if skel == null:
 		return result
 
-	var candidates: Dictionary = {
-		"spine2": ["Spine2", "mixamorig:Spine2", "mixamorig_Spine2", "Spine1", "mixamorig:Spine1", "mixamorig_Spine1"],
-		"r_arm": ["RightArm", "mixamorig:RightArm", "mixamorig_RightArm"],
-		"r_fore": ["RightForeArm", "mixamorig:RightForeArm", "mixamorig_RightForeArm"],
-		"r_hand": ["RightHand", "mixamorig:RightHand", "mixamorig_RightHand"],
-		"l_arm": ["LeftArm", "mixamorig:LeftArm", "mixamorig_LeftArm"],
-		"l_fore": ["LeftForeArm", "mixamorig:LeftForeArm", "mixamorig_LeftForeArm"],
-		"l_hand": ["LeftHand", "mixamorig:LeftHand", "mixamorig_LeftHand"],
-		"l_thigh": ["LeftUpLeg", "mixamorig:LeftUpLeg", "mixamorig_LeftUpLeg"],
-		"l_shin": ["LeftLeg", "mixamorig:LeftLeg", "mixamorig_LeftLeg"],
-		"l_foot": ["LeftFoot", "mixamorig:LeftFoot", "mixamorig_LeftFoot"],
-		"r_thigh": ["RightUpLeg", "mixamorig:RightUpLeg", "mixamorig_RightUpLeg"],
-		"r_shin": ["RightLeg", "mixamorig:RightLeg", "mixamorig_RightLeg"],
-		"r_foot": ["RightFoot", "mixamorig:RightFoot", "mixamorig_RightFoot"],
+	var specs: Dictionary = {
+		"spine2": {
+			"exact": ["Spine2", "mixamorig:Spine2", "mixamorig_Spine2", "Spine1", "mixamorig:Spine1", "mixamorig_Spine1"],
+			"sub": ["spine2", "spine_03", "spine1", "spine_02"],
+		},
+		"r_arm": {
+			"exact": ["RightArm", "mixamorig:RightArm", "mixamorig_RightArm"],
+			"sub": ["rightarm", "r upperarm", "arm_stretch.r", "right_arm"],
+		},
+		"r_fore": {
+			"exact": ["RightForeArm", "mixamorig:RightForeArm", "mixamorig_RightForeArm"],
+			"sub": ["rightforearm", "r forearm", "forearm_stretch.r"],
+		},
+		"r_hand": {
+			"exact": ["RightHand", "mixamorig:RightHand", "mixamorig_RightHand"],
+			"sub": ["righthand", "r hand", "hand.r"],
+		},
+		"l_arm": {
+			"exact": ["LeftArm", "mixamorig:LeftArm", "mixamorig_LeftArm"],
+			"sub": ["leftarm", "l upperarm", "arm_stretch.l", "left_arm"],
+		},
+		"l_fore": {
+			"exact": ["LeftForeArm", "mixamorig:LeftForeArm", "mixamorig_LeftForeArm"],
+			"sub": ["leftforearm", "l forearm", "forearm_stretch.l"],
+		},
+		"l_hand": {
+			"exact": ["LeftHand", "mixamorig:LeftHand", "mixamorig_LeftHand"],
+			"sub": ["lefthand", "l hand", "hand.l"],
+		},
+		"l_thigh": {
+			"exact": ["LeftUpLeg", "mixamorig:LeftUpLeg", "mixamorig_LeftUpLeg"],
+			"sub": ["leftupleg", "l thigh", "thigh_stretch.l"],
+		},
+		"l_shin": {
+			"exact": ["LeftLeg", "mixamorig:LeftLeg", "mixamorig_LeftLeg"],
+			"sub": ["leftleg", "l calf", "leg_stretch.l"],
+		},
+		"l_foot": {
+			"exact": ["LeftFoot", "mixamorig:LeftFoot", "mixamorig_LeftFoot"],
+			"sub": ["leftfoot", "l foot", "foot.l"],
+		},
+		"r_thigh": {
+			"exact": ["RightUpLeg", "mixamorig:RightUpLeg", "mixamorig_RightUpLeg"],
+			"sub": ["rightupleg", "r thigh", "thigh_stretch.r"],
+		},
+		"r_shin": {
+			"exact": ["RightLeg", "mixamorig:RightLeg", "mixamorig_RightLeg"],
+			"sub": ["rightleg", "r calf", "leg_stretch.r"],
+		},
+		"r_foot": {
+			"exact": ["RightFoot", "mixamorig:RightFoot", "mixamorig_RightFoot"],
+			"sub": ["rightfoot", "r foot", "foot.r"],
+		},
 	}
 
-	for key in candidates.keys():
-		var names: Array = candidates[key]
-		for name_cand in names:
-			var idx: int = skel.find_bone(str(name_cand))
-			if idx != -1:
-				result[key] = idx
-				break
+	for key in specs.keys():
+		var cfg: Dictionary = specs[key]
+		var idx: int = _find_bone_smart(skel, cfg["exact"] as Array, cfg["sub"] as Array)
+		if idx != -1:
+			result[key] = idx
 	return result
 
 

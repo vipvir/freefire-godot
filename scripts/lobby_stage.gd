@@ -240,10 +240,6 @@ func _build_turntable() -> void:
 
 func _build_tactical_backdrop() -> void:
 	var metal_maps: Dictionary = _make_brushed_steel_maps()
-	var corr_maps: Dictionary = _make_corrugated_maps()
-	var burlap_maps: Dictionary = _make_burlap_maps()
-	var drop_maps: Dictionary = _make_airdrop_maps()
-
 	var steel := StandardMaterial3D.new()
 	steel.albedo_color = Color(0.18, 0.21, 0.26)
 	steel.normal_enabled = true
@@ -251,65 +247,13 @@ func _build_tactical_backdrop() -> void:
 	steel.roughness = 0.48
 	steel.metallic = 0.68
 
-	# 1) Corrugated Olive Tactical Container (Back-Left)
-	var container_mat := StandardMaterial3D.new()
-	container_mat.albedo_color = Color(0.24, 0.29, 0.21)
-	container_mat.albedo_texture = corr_maps["albedo"] as Texture2D
-	container_mat.normal_enabled = true
-	container_mat.normal_texture = corr_maps["normal"] as Texture2D
-	container_mat.normal_scale = 1.8
-	container_mat.roughness = 0.65
-	container_mat.metallic = 0.25
-	container_mat.uv1_scale = Vector3(3.5, 1.0, 1.0)
+	# Real Sketchfab PBR Tactical Props (Shipping Container, Sandbags, AirDrop Crate, Weapon Chest)
+	_spawn_prop_glb("res://assets/models/props/container.glb", Vector3(-4.9, 0.0, -6.2), 0.44, 5.2)
+	_spawn_prop_glb("res://assets/models/props/sandbag.glb", Vector3(-2.7, 0.0, -4.3), 0.50, 3.8)
+	_spawn_prop_glb("res://assets/models/props/airdrop.glb", Vector3(3.6, 0.0, -4.9), -0.45, 1.48)
+	_spawn_prop_glb("res://assets/models/props/crate.glb", Vector3(2.3, 0.0, -3.9), -0.82, 1.35)
 
-	var c_root := Node3D.new()
-	c_root.position = Vector3(-4.5, 0.0, -5.8)
-	c_root.rotation.y = 0.42
-	add_child(c_root)
-	_add_child_box(c_root, Vector3(0.0, 0.98, 0.0), Vector3(2.4, 1.96, 1.45), container_mat)
-	# Steel corner frame rails & top trim on container
-	for sx in [-1.18, 1.18]:
-		for sz in [-0.70, 0.70]:
-			_add_child_box(c_root, Vector3(sx, 0.98, sz), Vector3(0.10, 2.00, 0.10), steel)
-	_add_child_box(c_root, Vector3(0.0, 1.95, 0.0), Vector3(2.46, 0.08, 1.52), steel)
-	_add_child_box(c_root, Vector3(0.0, 0.05, 0.0), Vector3(2.46, 0.10, 1.52), steel)
-	# Vertical cargo door locking rods
-	for rx in [-0.28, 0.28]:
-		_add_child_box(c_root, Vector3(rx, 0.98, 0.75), Vector3(0.035, 1.82, 0.035), _mat(Color(0.50, 0.52, 0.55), 0.35, 0.85))
-
-	# 2) Sculpted Sandbag Bunker Stack (Rounded woven burlap pillows, NOT cubes!)
-	var sandbag_mat := StandardMaterial3D.new()
-	sandbag_mat.albedo_color = Color(0.56, 0.49, 0.36)
-	sandbag_mat.albedo_texture = burlap_maps["albedo"] as Texture2D
-	sandbag_mat.normal_enabled = true
-	sandbag_mat.normal_texture = burlap_maps["normal"] as Texture2D
-	sandbag_mat.normal_scale = 1.4
-	sandbag_mat.roughness = 0.92
-
-	var bag_root := Node3D.new()
-	bag_root.position = Vector3(-3.3, 0.0, -4.35)
-	bag_root.rotation.y = 0.48
-	add_child(bag_root)
-	for row_i in 3:
-		var count: int = 3 - (row_i % 2)
-		var x_off: float = float(row_i % 2) * 0.28
-		for col_i in count:
-			var bag := MeshInstance3D.new()
-			var cap := CapsuleMesh.new()
-			cap.radius = 0.15
-			cap.height = 0.62
-			cap.radial_segments = 12
-			bag.mesh = cap
-			bag.rotation.z = PI * 0.5
-			bag.scale = Vector3(0.68, 1.0, 1.28)
-			bag.position = Vector3((float(col_i) - 1.0) * 0.56 + x_off, 0.10 + float(row_i) * 0.19, 0.0)
-			bag.material_override = sandbag_mat
-			bag_root.add_child(bag)
-
-	# 3) High-Detail Free Fire AirDrop Supply Crate (Right-Rear)
-	_build_airdrop_crate(Vector3(3.8, 0.0, -5.0), -0.46, drop_maps, steel)
-
-	# 4) Steel Floodlight Lattice Gantry Arches + Floodlight Pods
+	# Steel Floodlight Lattice Gantry Arches + Floodlight Pods
 	var flood_glow := StandardMaterial3D.new()
 	flood_glow.albedo_color = Color(1.0, 0.90, 0.72)
 	flood_glow.emission_enabled = true
@@ -350,50 +294,36 @@ func _build_tactical_backdrop() -> void:
 	_build_skyline()
 
 
-func _build_airdrop_crate(pos: Vector3, yaw: float, drop_maps: Dictionary, steel: StandardMaterial3D) -> void:
-	var root := Node3D.new()
-	root.position = pos
-	root.rotation.y = yaw
-	add_child(root)
+func _spawn_prop_glb(path: String, world_pos: Vector3, yaw: float, target_max_dim: float) -> void:
+	if not ResourceLoader.exists(path):
+		return
+	var packed: Resource = load(path)
+	if not (packed is PackedScene):
+		return
+	var inst: Node = (packed as PackedScene).instantiate()
+	if not (inst is Node3D):
+		inst.queue_free()
+		return
+	var prop_root := inst as Node3D
+	HumanoidPoser.stop_all_animations(prop_root)
 
-	var body_mat := StandardMaterial3D.new()
-	body_mat.albedo_color = Color(0.20, 0.38, 0.62)
-	body_mat.albedo_texture = drop_maps["albedo"] as Texture2D
-	body_mat.normal_enabled = true
-	body_mat.normal_texture = drop_maps["normal"] as Texture2D
-	body_mat.roughness = 0.56
-	body_mat.metallic = 0.30
+	var holder := Node3D.new()
+	holder.position = world_pos
+	holder.rotation.y = yaw
+	holder.add_child(prop_root)
+	add_child(holder)
 
-	var lid_mat := StandardMaterial3D.new()
-	lid_mat.albedo_color = Color(0.68, 0.18, 0.18)
-	lid_mat.normal_enabled = true
-	lid_mat.normal_texture = drop_maps["normal"] as Texture2D
-	lid_mat.roughness = 0.58
-	lid_mat.metallic = 0.18
-
-	var strap_mat := _mat(Color(0.88, 0.66, 0.18), 0.45, 0.35)
-
-	# Main steel body + stepped top rim
-	_add_child_box(root, Vector3(0.0, 0.58, 0.0), Vector3(1.18, 1.14, 1.18), body_mat)
-	_add_child_box(root, Vector3(0.0, 1.22, 0.0), Vector3(1.26, 0.18, 1.26), lid_mat)
-	# Heavy steel corner armor brackets
-	for sx in [-0.57, 0.57]:
-		for sz in [-0.57, 0.57]:
-			_add_child_box(root, Vector3(sx, 0.58, sz), Vector3(0.11, 1.18, 0.11), steel)
-	# Cargo tension straps & central latch clasp
-	_add_child_box(root, Vector3(0.0, 0.62, 0.0), Vector3(1.22, 0.12, 1.22), strap_mat)
-	_add_child_box(root, Vector3(0.0, 0.66, 0.0), Vector3(0.14, 1.24, 1.24), strap_mat)
-	_add_child_box(root, Vector3(0.0, 0.66, 0.0), Vector3(1.24, 1.24, 0.14), strap_mat)
-	_add_child_box(root, Vector3(0.0, 0.62, 0.63), Vector3(0.22, 0.24, 0.06), steel)
-
-	# Blinking top AirDrop transponder beacon
-	_drop_beacon_mat = StandardMaterial3D.new()
-	_drop_beacon_mat.albedo_color = Color(1.0, 0.68, 0.18)
-	_drop_beacon_mat.emission_enabled = true
-	_drop_beacon_mat.emission = Color(1.0, 0.52, 0.12)
-	_drop_beacon_mat.emission_energy_multiplier = 1.6
-	_add_child_box(root, Vector3(0.0, 1.34, 0.0), Vector3(0.20, 0.07, 0.20), steel)
-	_add_child_box(root, Vector3(0.0, 1.40, 0.0), Vector3(0.10, 0.07, 0.10), _drop_beacon_mat)
+	var res: Dictionary = HumanoidPoser.compute_aabb(prop_root, Transform3D.IDENTITY)
+	if bool(res.get("ok", false)):
+		var box: AABB = res["box"] as AABB
+		var max_d: float = maxf(0.05, maxf(box.size.x, maxf(box.size.y, box.size.z)))
+		var s: float = target_max_dim / max_d
+		prop_root.scale = Vector3.ONE * s
+		prop_root.position = Vector3(
+			-(box.position.x + box.size.x * 0.5) * s,
+			-box.position.y * s,
+			-(box.position.z + box.size.z * 0.5) * s
+		)
 
 
 func _build_skyline() -> void:
@@ -519,77 +449,6 @@ func _make_brushed_steel_maps() -> Dictionary:
 			var idx: int = (y * w + x) * 4
 			alb[idx] = v; alb[idx + 1] = v; alb[idx + 2] = clampi(v + 8, 0, 255); alb[idx + 3] = 255
 	_fill_normal_bytes(w, h, heights, 1.4, nrm)
-	return {
-		"albedo": ImageTexture.create_from_image(Image.create_from_data(w, h, false, Image.FORMAT_RGBA8, alb)),
-		"normal": ImageTexture.create_from_image(Image.create_from_data(w, h, false, Image.FORMAT_RGBA8, nrm)),
-	}
-
-
-func _make_corrugated_maps() -> Dictionary:
-	var w := 128
-	var h := 128
-	var alb := PackedByteArray()
-	var nrm := PackedByteArray()
-	alb.resize(w * h * 4)
-	nrm.resize(w * h * 4)
-	var heights := PackedFloat32Array()
-	heights.resize(w * h)
-	for y in h:
-		for x in w:
-			var rib: float = sin(float(x) / float(w) * TAU * 6.0)
-			var grit: float = _hash(x, y) * 0.15
-			heights[y * w + x] = rib * 0.65 + grit
-			var shade: int = clampi(int(205.0 + rib * 34.0 + grit * 25.0), 120, 255)
-			var idx: int = (y * w + x) * 4
-			alb[idx] = shade; alb[idx + 1] = shade; alb[idx + 2] = shade; alb[idx + 3] = 255
-	_fill_normal_bytes(w, h, heights, 2.2, nrm)
-	return {
-		"albedo": ImageTexture.create_from_image(Image.create_from_data(w, h, false, Image.FORMAT_RGBA8, alb)),
-		"normal": ImageTexture.create_from_image(Image.create_from_data(w, h, false, Image.FORMAT_RGBA8, nrm)),
-	}
-
-
-func _make_burlap_maps() -> Dictionary:
-	var w := 128
-	var h := 128
-	var alb := PackedByteArray()
-	var nrm := PackedByteArray()
-	alb.resize(w * h * 4)
-	nrm.resize(w * h * 4)
-	var heights := PackedFloat32Array()
-	heights.resize(w * h)
-	for y in h:
-		for x in w:
-			var weave: float = sin(float(x) * 0.9) * sin(float(y) * 0.9)
-			heights[y * w + x] = weave * 0.4 + _hash(x, y) * 0.2
-			var c: int = clampi(int(215.0 + weave * 28.0), 140, 250)
-			var idx: int = (y * w + x) * 4
-			alb[idx] = c; alb[idx + 1] = clampi(c - 8, 0, 255); alb[idx + 2] = clampi(c - 18, 0, 255); alb[idx + 3] = 255
-	_fill_normal_bytes(w, h, heights, 1.8, nrm)
-	return {
-		"albedo": ImageTexture.create_from_image(Image.create_from_data(w, h, false, Image.FORMAT_RGBA8, alb)),
-		"normal": ImageTexture.create_from_image(Image.create_from_data(w, h, false, Image.FORMAT_RGBA8, nrm)),
-	}
-
-
-func _make_airdrop_maps() -> Dictionary:
-	var w := 128
-	var h := 128
-	var alb := PackedByteArray()
-	var nrm := PackedByteArray()
-	alb.resize(w * h * 4)
-	nrm.resize(w * h * 4)
-	var heights := PackedFloat32Array()
-	heights.resize(w * h)
-	for y in h:
-		for x in w:
-			var panel_seam: float = -0.5 if (x % 64 < 3 or y % 64 < 3) else 0.0
-			var wear: float = _hash(x, y) * 0.22
-			heights[y * w + x] = panel_seam + wear
-			var c: int = clampi(int(215.0 + panel_seam * 60.0 + wear * 28.0), 100, 255)
-			var idx: int = (y * w + x) * 4
-			alb[idx] = c; alb[idx + 1] = c; alb[idx + 2] = c; alb[idx + 3] = 255
-	_fill_normal_bytes(w, h, heights, 2.0, nrm)
 	return {
 		"albedo": ImageTexture.create_from_image(Image.create_from_data(w, h, false, Image.FORMAT_RGBA8, alb)),
 		"normal": ImageTexture.create_from_image(Image.create_from_data(w, h, false, Image.FORMAT_RGBA8, nrm)),

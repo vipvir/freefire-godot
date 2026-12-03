@@ -3,7 +3,10 @@ extends Node3D
 
 const CHAR_PATHS := {
 	"jorina": "res://assets/models/characters/jorina.glb",
-	"rpm": "res://assets/models/characters/rpm.glb",
+	"ksk": "res://assets/models/characters/ksk.glb",
+	"survivor": "res://assets/models/characters/survivor.glb",
+	"winter": "res://assets/models/characters/winter.glb",
+	"widow": "res://assets/models/characters/widow.glb",
 }
 
 var _stage: LobbyStage = null
@@ -79,7 +82,12 @@ func _update_camera(delta: float) -> void:
 func _connect_ui() -> void:
 	_ui.character_selected.connect(func(char_id: String) -> void:
 		_load_character(char_id)
-		_ui.show_toast("Selected Hero: %s" % ("JORINA" if char_id == "jorina" else "OPERATIVE"))
+		var hero_title: String = char_id.to_upper()
+		for ch in LobbyUI.CHARACTERS:
+			if str(ch["id"]) == char_id:
+				hero_title = str(ch["name"])
+				break
+		_ui.show_toast("Selected Hero: %s" % hero_title)
 	)
 	_ui.weapon_selected.connect(func(weapon_id: String) -> void:
 		_equip_weapon(weapon_id)
@@ -120,13 +128,15 @@ func _load_character(char_id: String) -> void:
 
 	_model_root = inst as Node3D
 	_hero_pivot.add_child(_model_root)
+	HumanoidPoser.stop_all_animations(_model_root)
 	HumanoidPoser.normalize_character_height(_model_root, 1.72)
 	_skeleton = HumanoidPoser.find_skeleton(_model_root)
 	_bones = HumanoidPoser.cache_bones(_skeleton)
 
 	if char_id == "jorina":
 		_bind_jorina_materials(_model_root)
-		_apply_vault_style(_current_vault_idx)
+		if _current_vault_idx > 0:
+			_apply_vault_style(_current_vault_idx)
 
 	_gun_socket = Node3D.new()
 	_gun_socket.name = "LobbyGunSocket"
@@ -160,19 +170,17 @@ func _bind_jorina_materials(node: Node) -> void:
 					var dup := mat.duplicate() as BaseMaterial3D
 					mi.set_surface_override_material(s_i, dup)
 					var m_name: String = mat.resource_name
-					if m_name == "SareeBodyMat":
+					if "saree" in m_name.to_lower() or "cloth" in m_name.to_lower():
 						_saree_mat = dup
 						_saree_mat.rim_enabled = true
-						_saree_mat.rim = 0.28
+						_saree_mat.rim = 0.25
 						_saree_mat.rim_tint = 0.45
-					elif m_name == "BlouseMat":
+					elif "blouse" in m_name.to_lower():
 						_blouse_mat = dup
 						_blouse_mat.rim_enabled = true
-						_blouse_mat.rim = 0.24
+						_blouse_mat.rim = 0.22
 						_blouse_mat.rim_tint = 0.45
-					elif m_name == "BangleMat":
-						_bangle_mat = dup
-					elif m_name == "SareeGoldTrimMat":
+					elif "gold" in m_name.to_lower() or "trim" in m_name.to_lower():
 						_trim_mat = dup
 	for child in node.get_children():
 		_bind_jorina_materials(child)
@@ -182,13 +190,19 @@ func _apply_vault_style(idx: int) -> void:
 	if idx < 0 or idx >= LobbyUI.VAULT_STYLES.size():
 		return
 	_current_vault_idx = idx
+	if idx == 0:
+		if _saree_mat != null:
+			_saree_mat.albedo_color = Color.WHITE
+		if _blouse_mat != null:
+			_blouse_mat.albedo_color = Color.WHITE
+		return
 	var st: Dictionary = LobbyUI.VAULT_STYLES[idx]
 	var primary: Color = st["scarf"] as Color
 	var trim: Color = st["trim"] as Color
 	if _saree_mat != null:
-		_saree_mat.albedo_color = primary
+		_saree_mat.albedo_color = primary.lightened(0.28)
 	if _blouse_mat != null:
-		_blouse_mat.albedo_color = primary.darkened(0.14)
+		_blouse_mat.albedo_color = primary
 	if _bangle_mat != null:
 		_bangle_mat.albedo_color = primary.lightened(0.08)
 	if _trim_mat != null:

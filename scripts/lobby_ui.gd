@@ -11,7 +11,10 @@ signal stage_dragged(dx: float)
 
 const CHARACTERS := [
 	{"id": "jorina", "name": "JORINA", "tag": "Keraniganj Heroine", "skill": "URBAN DASH: +15% Sprint Speed & Fast Reload"},
-	{"id": "rpm", "name": "OPERATIVE", "tag": "Tactical Recon", "skill": "EAGLE EYE: +20% Scope Accuracy"},
+	{"id": "ksk", "name": "COMMANDO", "tag": "Tactical KSK Recon", "skill": "IRON GRIP: -20% Rifle Recoil & Armor +15"},
+	{"id": "survivor", "name": "ARIA", "tag": "Wasteland Survivor", "skill": "SCAVENGER: +25% Medkit Speed & Backpack"},
+	{"id": "winter", "name": "VIKTOR", "tag": "Winter Vanguard", "skill": "COLD BLOOD: +20% AR Damage & Frost Shield"},
+	{"id": "widow", "name": "NATASHA", "tag": "Shadow Operative", "skill": "SILENT STEP: +18% Crouch Speed & Scope Aim"},
 ]
 
 const WEAPONS := [
@@ -175,6 +178,8 @@ func _open_drawer(kind: String) -> void:
 					if _current_char != "jorina":
 						_current_char = "jorina"
 						_profile_name_lbl.text = "JORINA"
+						if _avatar_lbl != null:
+							_avatar_lbl.text = "J"
 						character_selected.emit("jorina")
 					vault_style_selected.emit(idx)
 					_open_drawer("")
