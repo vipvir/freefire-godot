@@ -43,6 +43,7 @@ static func default_hud_layout() -> Dictionary:
 		"reload":     {"nx": 0.44, "ny": 0.88, "scale": 1.0, "alpha": 0.90, "label": "RELOAD"},
 		"gun_switch": {"nx": 0.52, "ny": 0.88, "scale": 1.0, "alpha": 0.90, "label": "GUN SW"},
 		"heal":       {"nx": 0.60, "ny": 0.88, "scale": 1.0, "alpha": 0.90, "label": "MEDKIT"},
+		"bag":        {"nx": 0.36, "ny": 0.88, "scale": 1.0, "alpha": 0.90, "label": "BACKPACK"},
 	}
 
 

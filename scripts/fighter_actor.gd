@@ -34,9 +34,14 @@ var dmg_reduction_t: float = 0.0
 var stun_t: float = 0.0
 var smoke_hidden: bool = false
 
-# Consumables (Steak=100%, Mojo=20%, Tiger/Speed=30%, Herbal Veggie=100% + 60s 50% DMG Guard)
-var consumables: Dictionary = {"steak": 1, "mojo": 2, "tiger": 2, "herb": 1}
-var active_consumable: String = "mojo"
+# Consumables (Medkit=40%, Steak=100%, Mojo=20%, Tiger/Speed=30%, Herbal Veggie=100% + 60s 50% DMG Guard)
+var consumables: Dictionary = {"medkit": 2, "steak": 1, "mojo": 2, "tiger": 2, "herb": 1}
+var active_consumable: String = "medkit"
+
+# Tactical Backpack & Gun Attachments
+var backpack_items: Array[String] = []
+var gun_attachments: Dictionary = {}  # w_id -> {"scope": "", "muzzle": "", "grip": "", "mag": "", "stock": ""}
+var active_vehicle: VehicleActor = null
 
 # Throwables & Gloo Walls
 var bomb_bag: Dictionary = {"bomb_frag": 2, "bomb_acid": 1, "bomb_flash": 1, "bomb_smoke": 1}
@@ -251,12 +256,68 @@ func _build_parachute() -> void:
 			_pivot.add_child(_parachute_node)
 
 
+func get_weapon_atts(w_id: String = "") -> Dictionary:
+	var k: String = weapon_id if w_id == "" else w_id
+	if not gun_attachments.has(k):
+		gun_attachments[k] = {"scope": "", "muzzle": "", "grip": "", "mag": "", "stock": ""}
+	return gun_attachments[k] as Dictionary
+
+
+func get_effective_mag(w_id: String = "") -> int:
+	var k: String = weapon_id if w_id == "" else w_id
+	var st: Dictionary = ArmoryDB.get_weapon(k)
+	var base_mag: int = int(st.get("mag", 0))
+	if bool(st.get("melee", false)):
+		return base_mag
+	var atts := get_weapon_atts(k)
+	var mag_id: String = str(atts.get("mag", ""))
+	if mag_id != "":
+		var sp := ArmoryDB.get_attachment(mag_id)
+		return int(round(float(base_mag) * float(sp.get("mag_mult", 1.0))))
+	return base_mag
+
+
+func get_effective_scope_fov() -> float:
+	var atts := get_weapon_atts(weapon_id)
+	var sc_id: String = str(atts.get("scope", ""))
+	if sc_id != "":
+		return float(ArmoryDB.get_attachment(sc_id).get("fov", 32.0))
+	return 32.0
+
+
+func get_effective_scope_sens_mult() -> float:
+	var atts := get_weapon_atts(weapon_id)
+	var sc_id: String = str(atts.get("scope", ""))
+	if sc_id != "":
+		return float(ArmoryDB.get_attachment(sc_id).get("sens_mult", 1.0))
+	return 1.0
+
+
+func get_effective_scope_name() -> String:
+	var atts := get_weapon_atts(weapon_id)
+	var sc_id: String = str(atts.get("scope", ""))
+	if sc_id != "":
+		return str(ArmoryDB.get_attachment(sc_id).get("short", "1X"))
+	return "1X"
+
+
+func get_attachment_recoil_mult() -> float:
+	var atts := get_weapon_atts(weapon_id)
+	var rm: float = 1.0
+	for s in ["muzzle", "grip", "stock"]:
+		var aid: String = str(atts.get(s, ""))
+		if aid != "":
+			rm *= float(ArmoryDB.get_attachment(aid).get("recoil_mult", 1.0))
+	return rm
+
+
 func equip_weapon(w_id: String) -> void:
 	if not ArmoryDB.weapons().has(w_id):
 		return
 	weapon_id = w_id
 	var st: Dictionary = ArmoryDB.get_weapon(w_id)
-	ammo_in_mag = int(st.get("mag", 0))
+	var emag: int = get_effective_mag(w_id)
+	ammo_in_mag = emag if int(st.get("mag", 0)) > 0 else 0
 	reload_timer = 0.0
 	if _gun_node != null and is_instance_valid(_gun_node):
 		_gun_node.queue_free()
@@ -266,11 +327,95 @@ func equip_weapon(w_id: String) -> void:
 		_gun_socket.add_child(_gun_node)
 
 
+func pickup_attachment(att_id: String) -> String:
+	var sp := ArmoryDB.get_attachment(att_id)
+	if sp.is_empty():
+		return ""
+	var slot: String = str(sp.get("slot", ""))
+	var rank_tbl := {"scope_2x": 2, "scope_4x": 4, "scope_8x": 8}
+	var target_guns: Array[String] = []
+	for g in [weapon_id, primary_gun, secondary_gun]:
+		if g != "" and not bool(ArmoryDB.get_weapon(g).get("melee", false)) and g not in target_guns:
+			target_guns.append(g)
+	for g in target_guns:
+		var atts := get_weapon_atts(g)
+		var cur: String = str(atts.get(slot, ""))
+		if cur == "":
+			atts[slot] = att_id
+			if slot == "mag" and g == weapon_id:
+				ammo_in_mag = mini(get_effective_mag(g), ammo_in_mag + 6)
+			return "Equipped %s on %s" % [str(sp["name"]), str(ArmoryDB.get_weapon(g)["name"])]
+		elif slot == "scope" and int(rank_tbl.get(att_id, 0)) > int(rank_tbl.get(cur, 0)):
+			atts[slot] = att_id
+			if backpack_items.size() < 24:
+				backpack_items.append(cur)
+			return "Upgraded %s to %s" % [str(ArmoryDB.get_weapon(g)["name"]), str(sp["name"])]
+	if backpack_items.size() < 24:
+		backpack_items.append(att_id)
+		return "Bagged %s" % str(sp["name"])
+	return ""
+
+
+func equip_bag_attachment(idx: int) -> String:
+	if idx < 0 or idx >= backpack_items.size():
+		return ""
+	var att_id: String = backpack_items[idx]
+	var sp := ArmoryDB.get_attachment(att_id)
+	if sp.is_empty():
+		return ""
+	var target_gun: String = weapon_id
+	if target_gun == "" or bool(ArmoryDB.get_weapon(target_gun).get("melee", false)):
+		target_gun = primary_gun if primary_gun != "" else secondary_gun
+	if target_gun == "":
+		return "Equip a gun first!"
+	var slot: String = str(sp.get("slot", ""))
+	var atts := get_weapon_atts(target_gun)
+	var old_id: String = str(atts.get(slot, ""))
+	atts[slot] = att_id
+	backpack_items.remove_at(idx)
+	if old_id != "":
+		backpack_items.append(old_id)
+	if slot == "mag" and target_gun == weapon_id:
+		ammo_in_mag = mini(ammo_in_mag, get_effective_mag(target_gun))
+	return "Equipped %s on %s" % [str(sp["name"]), str(ArmoryDB.get_weapon(target_gun)["name"])]
+
+
+func enter_vehicle(v: VehicleActor) -> void:
+	if v == null or v.is_wreck or v.driver != null:
+		return
+	active_vehicle = v
+	v.driver = self
+	is_crouching = false
+	collision_layer = 0
+	if _shadow_disc != null:
+		_shadow_disc.visible = false
+	if _pivot != null:
+		_pivot.visible = (v.kind == "bike" or v.kind == "cng")
+
+
+func exit_vehicle() -> void:
+	if active_vehicle == null:
+		return
+	var v: VehicleActor = active_vehicle
+	var out_pos: Vector3 = v.get_exit_position()
+	v.driver = null
+	active_vehicle = null
+	global_position = out_pos
+	velocity = Vector3.ZERO
+	collision_layer = 1
+	if _pivot != null:
+		_pivot.visible = true
+	if _shadow_disc != null:
+		_shadow_disc.visible = true
+
+
 func prepare_drop_loadout(lobby_weapon: String, selected_katana: String = "katana_0") -> void:
 	# Drop empty-handed of firearms like BR: fight with Hands, Knife, Jharu, or Katana until looting a gun!
 	primary_gun = ""
 	secondary_gun = ""
 	reserve_ammo = 0
+	gun_attachments.clear()
+	backpack_items.clear()
 	katana_style_id = selected_katana if ArmoryDB.weapons().has(selected_katana) else "katana_0"
 	var l_st: Dictionary = ArmoryDB.get_weapon(lobby_weapon)
 	melee_weapon_id = lobby_weapon if bool(l_st.get("melee", false)) else "fists"
@@ -344,7 +489,7 @@ func pickup_weapon(w_id: String) -> String:
 
 func start_reload() -> void:
 	var st: Dictionary = ArmoryDB.get_weapon(weapon_id)
-	var mag_sz: int = int(st.get("mag", 0))
+	var mag_sz: int = get_effective_mag(weapon_id)
 	if bool(st.get("melee", false)) or ammo_in_mag >= mag_sz or reserve_ammo <= 0 or reload_timer > 0.0:
 		return
 	reload_timer = 1.45
@@ -414,6 +559,8 @@ func use_medkit() -> bool:
 func set_phase(new_phase: Phase) -> void:
 	phase = new_phase
 	is_crouching = false
+	if active_vehicle != null and new_phase == Phase.DEAD:
+		exit_vehicle()
 	if new_phase == Phase.DEAD:
 		collision_layer = 0
 		dead_anim_t = 0.65
@@ -478,12 +625,21 @@ func step_fighter(delta: float, move_input: Vector2, want_jump: bool, want_fire:
 	if reload_timer > 0.0:
 		reload_timer -= delta
 		if reload_timer <= 0.0:
-			var mag_sz: int = int(ArmoryDB.get_weapon(weapon_id).get("mag", 0))
+			var mag_sz: int = get_effective_mag(weapon_id)
 			var need: int = mini(mag_sz - ammo_in_mag, reserve_ammo)
 			ammo_in_mag += need
 			reserve_ammo -= need
 
 	_pivot.rotation.y = yaw
+
+	if active_vehicle != null:
+		if not is_instance_valid(active_vehicle) or active_vehicle.is_wreck:
+			exit_vehicle()
+		else:
+			global_position = active_vehicle.get_seat_position()
+			_pivot.rotation.y = active_vehicle.yaw
+			_update_pose_lod(delta, cam_pos, frame_idx, 0.0, true)
+			return
 
 	if phase == Phase.SKYDIVE or phase == Phase.PARACHUTE:
 		var fwd_dir := Vector3(sin(yaw), 0.0, cos(yaw))
@@ -636,6 +792,8 @@ func _trace_player_bullet(ray_o: Vector3, dir: Vector3, rng_len: float, muzzle: 
 			hit_pt = hp_pos
 			if col is StaticBody3D and (col as Node).has_meta("gloo_shield"):
 				return {"target": null, "hit_pt": hp_pos, "is_hs": false, "zone_mult": 1.0, "dist": ray_t, "gloo": col}
+			if col is VehicleActor:
+				return {"target": null, "hit_pt": hp_pos, "is_hs": false, "zone_mult": 1.0, "dist": ray_t, "vehicle": col}
 
 	# 2. Precise Head-Sphere + Upper-Torso refinement so edges of head don't clip off capsule curve
 	var wall_limit: float = best_t if best_target == null else best_t + 0.35
@@ -732,7 +890,15 @@ func _perform_fire(space_state: PhysicsDirectSpaceState3D, all_actors: Array) ->
 
 	var rng_len: float = float(st.get("rng", 60.0))
 	var spread: float = float(st.get("spread", 0.02))
+	var att_dmg_mult: float = 1.0
 	if is_player:
+		var atts := get_weapon_atts(weapon_id)
+		for s_k in ["muzzle", "grip"]:
+			var aid: String = str(atts.get(s_k, ""))
+			if aid != "":
+				var asp := ArmoryDB.get_attachment(aid)
+				spread *= float(asp.get("spread_mult", 1.0))
+				att_dmg_mult *= float(asp.get("dmg_mult", 1.0))
 		if is_scoped:
 			spread *= 0.30
 		if is_crouching:
@@ -743,7 +909,7 @@ func _perform_fire(space_state: PhysicsDirectSpaceState3D, all_actors: Array) ->
 		spread += 0.115
 		bot_bias = Vector3(bot_miss_bias.x, bot_miss_bias.y, -bot_miss_bias.x * 0.5)
 	var pellets: int = int(st.get("pellets", 1))
-	var base_dmg: float = float(st.get("dmg", 25.0))
+	var base_dmg: float = float(st.get("dmg", 25.0)) * att_dmg_mult
 	var head_mult: float = float(st.get("head", 2.0)) if is_player else 1.0
 
 	# Aggregate hits per target so multi-pellet shotguns emit one clean damage popup & one muzzle flash!
@@ -769,6 +935,12 @@ func _perform_fire(space_state: PhysicsDirectSpaceState3D, all_actors: Array) ->
 			var gloo_sb: Object = res.get("gloo")
 			if gloo_sb is Node:
 				(gloo_sb as Node).set_meta("dmg_pending", float((gloo_sb as Node).get_meta("dmg_pending", 0.0)) + base_dmg)
+			var veh_obj: Object = res.get("vehicle")
+			if veh_obj is VehicleActor:
+				var v_dmg: float = (veh_obj as VehicleActor).take_vehicle_damage(base_dmg, self)
+				if p_i == 0 or pellets == 1:
+					shot_fired.emit(self, muzzle, hit_pt, v_dmg > 0.0, v_dmg, false, p_i == 0)
+				continue
 		else:
 			var dir: Vector3 = (aim_dir + bot_bias + Vector3(sp_x, sp_y, sp_z)).normalized()
 			var end_pt: Vector3 = muzzle + dir * rng_len
@@ -784,6 +956,9 @@ func _perform_fire(space_state: PhysicsDirectSpaceState3D, all_actors: Array) ->
 					var target := col as FighterActor
 					if (target.phase == Phase.GROUND or target.phase == Phase.WARMUP) and target.spawn_protect_t <= 0.0:
 						hit_target = target
+				elif col is VehicleActor:
+					var v_bot_dmg: float = base_dmg * 0.42
+					(col as VehicleActor).take_vehicle_damage(v_bot_dmg, self)
 
 		if hit_target != null:
 			var power_scale: float = 1.0 if is_player else (0.22 if hit_target.is_player else 0.55)

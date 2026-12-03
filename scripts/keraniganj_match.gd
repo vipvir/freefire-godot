@@ -3,9 +3,9 @@ extends Node3D
 
 enum MatchStage { WARMUP, MATCH, ENDED }
 
-const PLANE_START := Vector3(-120.0, 88.0, -120.0)
-const PLANE_END := Vector3(120.0, 88.0, 110.0)
-const PLANE_DURATION := 20.0
+const PLANE_START := Vector3(-395.0, 118.0, -360.0)
+const PLANE_END := Vector3(395.0, 118.0, 360.0)
+const PLANE_DURATION := 28.0
 const WARMUP_SECONDS := 10.0
 
 var _map: KeraniganjMap = null
@@ -34,10 +34,15 @@ var _zone_stage: int = 0
 var _zone_timer: float = 28.0
 var _zone_shrinking: bool = false
 var _zone_center := Vector2.ZERO
-var _zone_radius: float = 140.0
+var _zone_radius: float = 380.0
 var _next_center := Vector2.ZERO
-var _next_radius: float = 90.0
+var _next_radius: float = 220.0
 var _storm_tick_t: float = 0.0
+
+var _vehicles: Array[VehicleActor] = []
+var _marker_active: bool = false
+var _marker_pos := Vector2.ZERO
+var _marker_beacon: MeshInstance3D = null
 
 var _tracers: Array[Dictionary] = []
 var _blood_drops: Array[Dictionary] = []
@@ -82,7 +87,7 @@ func _ready() -> void:
 	_camera = Camera3D.new()
 	_camera.current = true
 	_camera.fov = 58.0
-	_camera.far = 500.0
+	_camera.far = 720.0
 	add_child(_camera)
 
 	_hud = MatchHUD.new()
@@ -90,7 +95,9 @@ func _ready() -> void:
 	_connect_hud()
 
 	_spawn_all_50_players()
-	_next_center = Vector2(randf_range(-24.0, 24.0), randf_range(-24.0, 20.0))
+	_spawn_all_vehicles()
+	_build_marker_beacon()
+	_next_center = Vector2(randf_range(-55.0, 55.0), randf_range(-55.0, 55.0))
 
 
 func _apply_shadow_setting() -> void:
@@ -169,6 +176,16 @@ func _connect_hud() -> void:
 			_player.is_crouching = not _player.is_crouching
 			GameState.play_sfx(self, "ui")
 	)
+	_hud.drive_pressed.connect(_toggle_player_vehicle)
+	_hud.map_marker_changed.connect(func(active: bool, wpos: Vector2) -> void:
+		_marker_active = active
+		_marker_pos = wpos
+		if _marker_beacon != null:
+			_marker_beacon.visible = active
+			_marker_beacon.global_position = Vector3(wpos.x, 45.0, wpos.y)
+		if active:
+			_hud.show_kill_feed("Marked Location (%dm away)" % int(Vector2(_player.global_position.x, _player.global_position.z).distance_to(wpos)))
+	)
 	_hud.settings_applied_midmatch.connect(func() -> void:
 		GameState.apply_graphics_and_audio(get_viewport())
 		_apply_shadow_setting()
@@ -211,6 +228,91 @@ func _spawn_all_50_players() -> void:
 		_bots.append(bot)
 
 
+func _spawn_all_vehicles() -> void:
+	for vs in _map.vehicle_spawns:
+		var veh := VehicleActor.new()
+		veh.setup(str(vs["kind"]), vs["pos"] as Vector3, float(vs["yaw"]))
+		veh.destroyed.connect(_on_vehicle_destroyed)
+		add_child(veh)
+		_vehicles.append(veh)
+
+
+func _build_marker_beacon() -> void:
+	_marker_beacon = MeshInstance3D.new()
+	var cm := CylinderMesh.new()
+	cm.top_radius = 0.65; cm.bottom_radius = 0.95; cm.height = 90.0; cm.radial_segments = 12
+	_marker_beacon.mesh = cm
+	var bmat := StandardMaterial3D.new()
+	bmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	bmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	bmat.albedo_color = Color(1.0, 0.84, 0.16, 0.42)
+	_marker_beacon.material_override = bmat
+	_marker_beacon.visible = false
+	add_child(_marker_beacon)
+
+
+func _find_nearest_vehicle(max_dist: float = 4.4) -> VehicleActor:
+	if _player == null or _player.active_vehicle != null:
+		return null
+	var best: VehicleActor = null
+	var best_d: float = max_dist
+	for v in _vehicles:
+		if not is_instance_valid(v) or v.is_wreck or v.driver != null:
+			continue
+		var d: float = _player.global_position.distance_to(v.global_position)
+		if d < best_d:
+			best_d = d
+			best = v
+	return best
+
+
+func _toggle_player_vehicle() -> void:
+	if _player == null or _player.phase == FighterActor.Phase.DEAD:
+		return
+	if _player.active_vehicle != null:
+		_player.exit_vehicle()
+		GameState.play_sfx(self, "ui")
+		return
+	var v: VehicleActor = _find_nearest_vehicle(4.8)
+	if v != null:
+		if _is_scoped:
+			_is_scoped = false
+			_player.is_scoped = false
+			_hud.set_scoped_visual(false)
+		_player.enter_vehicle(v)
+		GameState.play_sfx(self, "ui")
+		_hud.show_kill_feed("Driving %s!" % v.vehicle_name)
+
+
+func _on_vehicle_destroyed(veh: VehicleActor, killer: FighterActor, blast_pos: Vector3) -> void:
+	GameState.play_sfx(self, "boom")
+	var blast := MeshInstance3D.new()
+	var sm := SphereMesh.new(); sm.radius = 1.2; sm.height = 2.4
+	blast.mesh = sm
+	var bmat := StandardMaterial3D.new()
+	bmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	bmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	bmat.albedo_color = Color(1.0, 0.42, 0.10, 0.85)
+	blast.material_override = bmat
+	add_child(blast)
+	blast.global_position = blast_pos + Vector3(0.0, 1.0, 0.0)
+	_blasts.append({"node": blast, "mat": bmat, "age": 0.0, "dur": 0.65})
+	_cam_kick = minf(0.75, _cam_kick + 0.40)
+
+	for a in _actors:
+		if a.phase != FighterActor.Phase.GROUND and a.phase != FighterActor.Phase.WARMUP:
+			continue
+		if a.active_vehicle == veh:
+			a.exit_vehicle()
+			a.take_damage(78.0, killer, veh.vehicle_name + " BLAST", false)
+		else:
+			var d: float = a.global_position.distance_to(blast_pos)
+			if d <= 8.5:
+				var falloff: float = clampf(1.0 - (d / 8.5) * 0.7, 0.3, 1.0)
+				a.take_damage(135.0 * falloff, killer, veh.vehicle_name + " BLAST", false)
+	_hud.show_kill_feed("%s DESTROYED!" % veh.vehicle_name)
+
+
 func _connect_actor_signals(actor: FighterActor) -> void:
 	actor.shot_fired.connect(_on_shot_fired)
 	actor.melee_swung.connect(_on_melee_swung)
@@ -227,7 +329,7 @@ func _process(delta: float) -> void:
 		if _player.phase == FighterActor.Phase.SKYDIVE or _player.phase == FighterActor.Phase.PARACHUTE:
 			sens = float(GameState.settings.get("parachute_sens", 1.0))
 		elif _is_scoped:
-			sens = float(GameState.settings.get("scope_sens", 0.75))
+			sens = float(GameState.settings.get("scope_sens", 0.75)) * _player.get_effective_scope_sens_mult()
 
 		# Smooth acceleration curve: 1:1 precision on micro head-drag, crisp acceleration on quick 180 flicks!
 		var d_mag: float = l_delta.length()
@@ -432,11 +534,26 @@ func _physics_process(delta: float) -> void:
 
 	# Step Player Physics & Loot
 	if _player != null and _player.phase != FighterActor.Phase.DEAD:
+		_map.player_focus_pos = _player.global_position
 		var j_now: bool = _want_jump_player
 		_want_jump_player = false
 		_player.step_fighter(delta, _hud.move_vec, j_now, _hud.is_firing_held, space_state, _actors, _camera.global_position, _frame_idx)
-		if _player.phase == FighterActor.Phase.GROUND or _player.phase == FighterActor.Phase.WARMUP:
+		if (_player.phase == FighterActor.Phase.GROUND or _player.phase == FighterActor.Phase.WARMUP) and _player.active_vehicle == null:
 			_check_loot_pickup(_player)
+
+	# Step Vehicles (Drive Car, Bike, Van, CNG, Truck + Wrecks)
+	for vi in range(_vehicles.size() - 1, -1, -1):
+		var veh: VehicleActor = _vehicles[vi]
+		if not is_instance_valid(veh):
+			_vehicles.remove_at(vi)
+			continue
+		if _player != null and veh.driver == _player:
+			veh.step_vehicle(delta, _hud.move_vec.y, _hud.move_vec.x, _actors)
+		else:
+			veh.step_vehicle(delta, 0.0, 0.0, _actors)
+		if veh.is_wreck and veh.wreck_ttl <= 0.0:
+			veh.queue_free()
+			_vehicles.remove_at(vi)
 
 	# Count active bots currently engaging player (Token system: max 2 attackers on player!)
 	var pl_attackers: Array = [0]
@@ -479,13 +596,13 @@ func _begin_plane_flight() -> void:
 
 
 func _eject_actor(actor: FighterActor) -> void:
-	var drop_origin: Vector3 = _plane_node.global_position if _plane_node != null else Vector3(0, 88, 0)
-	actor.global_position = drop_origin + Vector3(randf_range(-3.0, 3.0), -3.5, randf_range(-3.0, 3.0))
+	var drop_origin: Vector3 = _plane_node.global_position if _plane_node != null else Vector3(0, 118, 0)
+	actor.global_position = drop_origin + Vector3(randf_range(-4.0, 4.0), -3.5, randf_range(-4.0, 4.0))
 	if not actor.is_player:
-		if _map.drop_targets.size() > 0 and (actor.actor_id % 2 == 0):
-			actor.drop_target = _map.drop_targets[actor.actor_id % _map.drop_targets.size()] + Vector3(randf_range(-26.0, 26.0), 0.0, randf_range(-26.0, 26.0))
+		if _map.drop_targets.size() > 0 and (actor.actor_id % 3 != 0):
+			actor.drop_target = _map.drop_targets[actor.actor_id % _map.drop_targets.size()] + Vector3(randf_range(-34.0, 34.0), 0.0, randf_range(-34.0, 34.0))
 		else:
-			actor.drop_target = Vector3(randf_range(-115.0, 115.0), 0.0, randf_range(-115.0, 100.0))
+			actor.drop_target = Vector3(randf_range(-315.0, 315.0), 0.0, randf_range(-315.0, 315.0))
 	actor.set_phase(FighterActor.Phase.SKYDIVE)
 
 
@@ -497,7 +614,8 @@ func _has_los(from_actor: FighterActor, to_actor: FighterActor, space_state: Phy
 	var hit: Dictionary = space_state.intersect_ray(qp)
 	if hit.is_empty():
 		return true
-	return hit.get("collider") == to_actor
+	var col: Object = hit.get("collider")
+	return col == to_actor or (to_actor.active_vehicle != null and col == to_actor.active_vehicle)
 
 
 func _compute_bot_ai(bot: FighterActor, delta: float, refresh_target: bool, space_state: PhysicsDirectSpaceState3D, pl_attackers: Array) -> Dictionary:
@@ -594,9 +712,9 @@ func _compute_bot_ai(bot: FighterActor, delta: float, refresh_target: bool, spac
 		bot.bot_goal = Vector3(_zone_center.x + randf_range(-16.0, 16.0), 0.0, _zone_center.y + randf_range(-16.0, 16.0))
 	elif bot.bot_think_t <= 0.0:
 		bot.bot_think_t = randf_range(2.5, 4.5)
-		bot.bot_goal = bot.global_position + Vector3(randf_range(-26.0, 26.0), 0.0, randf_range(-26.0, 26.0))
-		bot.bot_goal.x = clampf(bot.bot_goal.x, -KeraniganjMap.MAP_HALF + 12.0, KeraniganjMap.MAP_HALF - 12.0)
-		bot.bot_goal.z = clampf(bot.bot_goal.z, -KeraniganjMap.MAP_HALF + 12.0, 108.0)
+		bot.bot_goal = bot.global_position + Vector3(randf_range(-38.0, 38.0), 0.0, randf_range(-38.0, 38.0))
+		bot.bot_goal.x = clampf(bot.bot_goal.x, -KeraniganjMap.MAP_HALF + 16.0, KeraniganjMap.MAP_HALF - 16.0)
+		bot.bot_goal.z = clampf(bot.bot_goal.z, -KeraniganjMap.MAP_HALF + 16.0, KeraniganjMap.MAP_HALF - 16.0)
 
 	var dir_g: Vector3 = bot.bot_goal - bot.global_position
 	dir_g.y = 0.0
@@ -639,6 +757,19 @@ func _check_loot_pickup(actor: FighterActor) -> void:
 				if actor.is_player:
 					_hud.show_kill_feed("Picked up %s" % str(ArmoryDB.CONSUMABLES[kind]["name"]))
 				taken = true
+			elif kind == "ammo_pack":
+				actor.reserve_ammo += 45
+				if actor.is_player:
+					_hud.show_kill_feed("Picked up +45 Bullets")
+				taken = true
+			elif kind.begins_with("scope") or kind.begins_with("acc_"):
+				if actor.is_player:
+					var amsg: String = actor.pickup_attachment(kind)
+					if amsg != "":
+						_hud.show_kill_feed(amsg)
+						taken = true
+				else:
+					taken = true
 			elif kind.begins_with("bomb"):
 				actor.bomb_bag[kind] = int(actor.bomb_bag.get(kind, 0)) + 1
 				if actor.is_player:
@@ -679,10 +810,10 @@ func _update_safe_zone(delta: float) -> void:
 		else:
 			_zone_shrinking = false
 			_zone_stage = mini(_zone_stage + 1, 3)
-			_zone_timer = 24.0
-			var next_r_table := [90.0, 52.0, 24.0, 8.0]
+			_zone_timer = 26.0
+			var next_r_table := [220.0, 115.0, 52.0, 16.0]
 			_next_radius = next_r_table[_zone_stage]
-			_next_center = _zone_center + Vector2(randf_range(-14.0, 14.0), randf_range(-14.0, 14.0))
+			_next_center = _zone_center + Vector2(randf_range(-42.0, 42.0), randf_range(-42.0, 42.0))
 
 	if _zone_shrinking:
 		_zone_center = _zone_center.lerp(_next_center, minf(1.0, delta * 0.25))
@@ -704,8 +835,19 @@ func _update_camera(delta: float) -> void:
 	if _camera == null or _player == null:
 		return
 	var h_spd: float = Vector2(_player.velocity.x, _player.velocity.z).length()
-	var desired_fov: float = 32.0 if _is_scoped else (62.0 if h_spd > 4.0 else 58.0)
+	var sc_fov: float = _player.get_effective_scope_fov() if _is_scoped else 58.0
+	var desired_fov: float = sc_fov if _is_scoped else (68.0 if _player.active_vehicle != null else (62.0 if h_spd > 4.0 else 58.0))
 	_camera.fov = lerpf(_camera.fov, desired_fov, minf(1.0, delta * 10.0))
+
+	if _player.active_vehicle != null:
+		var veh: VehicleActor = _player.active_vehicle
+		var y_v: float = _player.yaw
+		var back_v := Vector3(-sin(y_v), 0.0, -cos(y_v))
+		var look_v: Vector3 = veh.global_position + Vector3(0.0, 1.35, 0.0)
+		var cam_v: Vector3 = look_v + back_v * 6.8 + Vector3(0.0, 2.55, 0.0)
+		_camera.global_position = _camera.global_position.lerp(cam_v, minf(1.0, delta * 12.0))
+		_camera.look_at(look_v, Vector3.UP)
+		return
 
 	if _player.phase == FighterActor.Phase.PLANE and _plane_node != null:
 		var p_pos: Vector3 = _plane_node.global_position
@@ -770,7 +912,7 @@ func _update_hud_banner() -> void:
 		banner = "SAFE ZONE %d/4 · HOLD %02ds" % [_zone_stage + 1, ceili(maxf(0.0, _zone_timer))]
 
 	var p_pos: Vector3 = _plane_node.global_position if _plane_node != null else Vector3.ZERO
-	_hud.update_hud(_player, alive_cnt, banner, _player.phase, _zone_center, _zone_radius, _next_center, _next_radius, p_pos, _bots)
+	_hud.update_hud(_player, alive_cnt, banner, _player.phase, _zone_center, _zone_radius, _next_center, _next_radius, p_pos, _bots, _vehicles, _find_nearest_vehicle(4.8), _marker_active, _marker_pos)
 
 	if _stage == MatchStage.MATCH and alive_cnt <= 1 and _player.phase != FighterActor.Phase.DEAD:
 		_stage = MatchStage.ENDED
@@ -826,7 +968,7 @@ func _on_shot_fired(shooter: FighterActor, muzzle_pos: Vector3, hit_pos: Vector3
 		_spawn_blood_effect(hit_pos, -dir, is_hs)
 	if shooter == _player:
 		if show_flash:
-			var kick_amt: float = 0.012 if not _is_scoped else 0.008
+			var kick_amt: float = (0.012 if not _is_scoped else 0.008) * _player.get_attachment_recoil_mult()
 			var st: Dictionary = ArmoryDB.get_weapon(_player.weapon_id)
 			if str(st.get("cat", "")) in ["SNIPER", "SHOTGUN"]:
 				kick_amt *= 1.8
@@ -1098,6 +1240,13 @@ func _explode_grenade(pos: Vector3, owner: FighterActor, kind: String) -> void:
 			elif kind == "bomb_flash" and a != owner:
 				a.stun_t = maxf(a.stun_t, 3.5)
 			a.take_damage(dmg, owner, str(b_spec["name"]))
+	for v in _vehicles:
+		if not is_instance_valid(v) or v.is_wreck:
+			continue
+		var dv: float = v.global_position.distance_to(pos)
+		if dv <= max_r + 1.8:
+			var vf: float = clampf(1.0 - (dv / (max_r + 1.8)) * 0.65, 0.35, 1.0)
+			v.take_vehicle_damage(max_dmg * 1.45 * vf, owner)
 
 
 func _update_smoke_clouds(delta: float) -> void:

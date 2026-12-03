@@ -13,6 +13,8 @@ signal shield_pressed()
 signal scope_toggled()
 signal jump_pressed()
 signal crouch_pressed()
+signal drive_pressed()
+signal map_marker_changed(active: bool, world_pos: Vector2)
 signal play_again_pressed()
 signal return_lobby_pressed()
 signal settings_applied_midmatch()
@@ -28,6 +30,7 @@ const BASE_CTRL_SIZES := {
 	"reload": Vector2(70, 70),
 	"gun_switch": Vector2(80, 80),
 	"heal": Vector2(72, 72),
+	"bag": Vector2(68, 68),
 }
 
 var move_vec: Vector2 = Vector2.ZERO
@@ -58,6 +61,8 @@ var _shield_pad: _RoundPad
 var _reload_pad: _RoundPad
 var _switch_pad: _RoundPad
 var _heal_pad: _RoundPad
+var _bag_pad: _RoundPad
+var _drive_pad: _RoundPad
 var _set_pad: _RoundPad
 var _eject_pad: _RoundPad
 var _chute_pad: _RoundPad
@@ -76,7 +81,14 @@ var _joy_home_pos: Vector2 = Vector2.ZERO
 var _fire_mouse_held: bool = false
 var _mouse_look: bool = false
 
+var _minimap_box: Panel
 var _minimap: _MinimapView
+var _map_modal: Control
+var _big_map: _BigMapCanvas
+var _bag_modal: Control
+var _bag_list: VBoxContainer
+var _bag_hdr: Label
+var _cached_player: FighterActor = null
 var _end_overlay: Control
 var _end_title: Label
 var _end_sub: Label
@@ -123,9 +135,21 @@ func _has_touch_role(role_name: String) -> bool:
 
 
 func _input(event: InputEvent) -> void:
-	if _end_overlay.visible or (_settings_overlay != null and _settings_overlay.visible):
+	if _end_overlay.visible or (_settings_overlay != null and _settings_overlay.visible) or (_map_modal != null and _map_modal.visible) or (_bag_modal != null and _bag_modal.visible):
 		_reset_touch_states()
 		return
+
+	# Tap top-right Minimap to expand Interactive Map (Zoom / Mark Favorites / Place Details!)
+	if event is InputEventScreenTouch and (event as InputEventScreenTouch).pressed:
+		if _minimap_box != null and _minimap_box.get_global_rect().has_point((event as InputEventScreenTouch).position):
+			_open_full_map()
+			get_viewport().set_input_as_handled()
+			return
+	elif event is InputEventMouseButton and event.device != -1 and (event as InputEventMouseButton).pressed and (event as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
+		if _minimap_box != null and _minimap_box.get_global_rect().has_point((event as InputEventMouseButton).position):
+			_open_full_map()
+			get_viewport().set_input_as_handled()
+			return
 
 	if event is InputEventKey and event.pressed and not event.echo:
 		var k := event as InputEventKey
@@ -148,6 +172,12 @@ func _input(event: InputEvent) -> void:
 			shield_pressed.emit()
 		elif k.keycode == KEY_H:
 			medkit_pressed.emit()
+		elif k.keycode == KEY_E:
+			if _drive_pad != null and _drive_pad.visible: drive_pressed.emit()
+		elif k.keycode == KEY_M:
+			_open_full_map()
+		elif k.keycode == KEY_TAB:
+			_open_bag_modal()
 
 	# Pure multi-touch finger-index routing: Dynamic Left Joystick + Right Swipe + Drag-Fire + Claw Pads!
 	if event is InputEventScreenTouch:
@@ -354,7 +384,8 @@ func show_kill_feed(msg: String) -> void:
 	_feed_t = 3.0
 
 
-func update_hud(player: FighterActor, alive_cnt: int, phase_banner: String, p_phase: FighterActor.Phase, zone_c: Vector2, zone_r: float, next_c: Vector2, next_r: float, plane_pos: Vector3, bots: Array) -> void:
+func update_hud(player: FighterActor, alive_cnt: int, phase_banner: String, p_phase: FighterActor.Phase, zone_c: Vector2, zone_r: float, next_c: Vector2, next_r: float, plane_pos: Vector3, bots: Array, vehicles: Array = [], near_vehicle: VehicleActor = null, marker_active: bool = false, marker_pos: Vector2 = Vector2.ZERO) -> void:
+	_cached_player = player
 	_alive_lbl.text = "%d ALIVE" % alive_cnt
 	if player != null:
 		_kills_lbl.text = "%d KILLS" % player.kills
@@ -369,8 +400,16 @@ func update_hud(player: FighterActor, alive_cnt: int, phase_banner: String, p_ph
 			_buff_lbl.visible = false
 
 		var st: Dictionary = ArmoryDB.get_weapon(player.weapon_id)
-		_gun_lbl.text = str(st.get("name", player.weapon_id.to_upper()))
-		if bool(st.get("melee", false)):
+		var sc_lbl: String = ""
+		if not bool(st.get("melee", false)):
+			var sname: String = player.get_effective_scope_name()
+			if sname != "1X":
+				sc_lbl = " [%s]" % sname
+		_gun_lbl.text = str(st.get("name", player.weapon_id.to_upper())) + sc_lbl
+		if player.active_vehicle != null:
+			_gun_lbl.text = "%s · %d KM/H" % [player.active_vehicle.vehicle_name, int(absf(player.active_vehicle.cur_speed) * 3.6)]
+			_ammo_lbl.text = "VEH HP %d / %d" % [int(player.active_vehicle.hp), int(player.active_vehicle.max_hp)]
+		elif bool(st.get("melee", false)):
 			var act_lbl: String = "WHACK (MELEE)" if str(st.get("strike", "")) == "whack" else "SLASH (MELEE)"
 			_ammo_lbl.text = act_lbl if player.weapon_id != "fists" else "PUNCH (MELEE)"
 		elif player.reload_timer > 0.0:
@@ -378,7 +417,7 @@ func update_hud(player: FighterActor, alive_cnt: int, phase_banner: String, p_ph
 		else:
 			_ammo_lbl.text = "%d / %d" % [player.ammo_in_mag, player.reserve_ammo]
 
-		var short_names := {"steak": "STK\n100%", "mojo": "MOJO\n20%", "tiger": "TIGR\n30%", "herb": "HERB\n50%DR"}
+		var short_names := {"medkit": "MED\n40%", "steak": "STK\n100%", "mojo": "MOJO\n20%", "tiger": "TIGR\n30%", "herb": "HERB\n50%DR"}
 		for ck in _item_pads.keys():
 			var p := _item_pads[ck] as _RoundPad
 			var cnt: int = int(player.consumables.get(ck, 0))
@@ -394,27 +433,47 @@ func update_hud(player: FighterActor, alive_cnt: int, phase_banner: String, p_ph
 		_bomb_cyc_pad.set_text("B ⇄\n(%d)" % player.get_total_bombs())
 		_shield_pad.set_text("GLOO\n[%d]" % player.shields)
 		_switch_pad.set_text("GUN\n⇄" if player.has_any_gun() else "MELEE\n⇄")
+		if _bag_pad != null:
+			_bag_pad.set_text("BAG\n[%d]" % player.backpack_items.size())
+		if _scope_pad != null:
+			_scope_pad.set_text(player.get_effective_scope_name())
 		if _crouch_pad != null:
 			_crouch_pad.br_col = Color(1.0, 0.82, 0.24) if player.is_crouching else Color(0.55, 0.88, 0.96)
 			_crouch_pad.set_text("STAND" if player.is_crouching else "CROUCH")
 		set_reload_progress(clampf(1.0 - (player.reload_timer / 1.45), 0.0, 1.0) if player.reload_timer > 0.0 else 0.0)
 
-		_minimap.update_data(player.global_position, player.yaw, zone_c, zone_r, next_c, next_r, plane_pos, p_phase == FighterActor.Phase.PLANE, bots)
+		_minimap.update_data(player.global_position, player.yaw, zone_c, zone_r, next_c, next_r, plane_pos, p_phase == FighterActor.Phase.PLANE, bots, vehicles, marker_active, marker_pos)
+		if _big_map != null and _map_modal != null and _map_modal.visible:
+			_big_map.update_data(player.global_position, player.yaw, zone_c, zone_r, next_c, next_r, plane_pos, p_phase == FighterActor.Phase.PLANE, bots, vehicles, marker_active, marker_pos)
 
 	_phase_lbl.text = phase_banner
 	var in_plane: bool = (p_phase == FighterActor.Phase.PLANE)
 	var in_skydive: bool = (p_phase == FighterActor.Phase.SKYDIVE)
 	var can_combat: bool = (p_phase == FighterActor.Phase.WARMUP or p_phase == FighterActor.Phase.GROUND)
-	if not can_combat:
+	var driving: bool = (player != null and player.active_vehicle != null)
+	if not can_combat or driving:
 		_fire_mouse_held = false
 		is_firing_held = false
 		_fire_pad.set_down(false)
 	_eject_pad.visible = in_plane
 	_chute_pad.visible = in_skydive
-	_crosshair.visible = can_combat
+	_crosshair.visible = can_combat and not driving
 	_joy_panel.visible = not in_plane
 	for cp in _combat_pads:
-		cp.visible = can_combat
+		if cp == _drive_pad:
+			continue
+		cp.visible = can_combat and (not driving)
+	if _drive_pad != null:
+		if driving:
+			_drive_pad.visible = true
+			_drive_pad.set_text("EXIT\nCAR")
+			_drive_pad.bg_col = Color(0.86, 0.22, 0.18, 0.94)
+		elif can_combat and near_vehicle != null:
+			_drive_pad.visible = true
+			_drive_pad.set_text("DRIVE\n%s" % near_vehicle.kind.to_upper())
+			_drive_pad.bg_col = Color(0.14, 0.62, 0.36, 0.94)
+		else:
+			_drive_pad.visible = false
 
 
 func show_end_screen(won: bool, rank: int, kills: int) -> void:
@@ -492,17 +551,21 @@ func _build_hud() -> void:
 	_feed_lbl.visible = false
 	root.add_child(_feed_lbl)
 
-	# Top-Right Minimap
-	var map_box := Panel.new()
-	map_box.anchor_left = 1.0; map_box.anchor_right = 1.0
-	map_box.offset_left = -194; map_box.offset_right = -18; map_box.offset_top = 16; map_box.offset_bottom = 192
-	map_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	map_box.add_theme_stylebox_override("panel", _panel_style(Color(0.05, 0.08, 0.14, 0.88), Color(1.0, 0.74, 0.22, 0.8)))
-	root.add_child(map_box)
+	# Top-Right Interactive Minimap (Tap to open Full Zoomable Keraniganj Map!)
+	_minimap_box = Panel.new()
+	_minimap_box.anchor_left = 1.0; _minimap_box.anchor_right = 1.0
+	_minimap_box.offset_left = -204; _minimap_box.offset_right = -16; _minimap_box.offset_top = 14; _minimap_box.offset_bottom = 202
+	_minimap_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_minimap_box.add_theme_stylebox_override("panel", _panel_style(Color(0.05, 0.08, 0.14, 0.90), Color(1.0, 0.74, 0.22, 0.85)))
+	root.add_child(_minimap_box)
 	_minimap = _MinimapView.new()
-	_minimap.position = Vector2(6, 6); _minimap.size = Vector2(164, 164)
+	_minimap.position = Vector2(6, 6); _minimap.size = Vector2(176, 176)
 	_minimap.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	map_box.add_child(_minimap)
+	_minimap_box.add_child(_minimap)
+	var map_hint := _lbl("MAP [TAP]", 10, Color(1.0, 0.88, 0.42))
+	map_hint.position = Vector2(8, 168); map_hint.size = Vector2(172, 16)
+	map_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_minimap_box.add_child(map_hint)
 
 	# Scoped Tactical Vignette Ring (visible when SCOPE active)
 	_scope_overlay = _ScopeOverlay.new()
@@ -531,19 +594,20 @@ func _build_hud() -> void:
 	_ammo_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	w_bar.add_child(_ammo_lbl)
 
-	# 4 Round Desi Consumables Row (True Multi-Touch Pads)
+	# 5 Round Desi Consumables Row (True Multi-Touch Pads incl. Medkit!)
 	var cons_row := HBoxContainer.new()
 	cons_row.anchor_left = 0.5; cons_row.anchor_right = 0.5; cons_row.anchor_top = 1.0; cons_row.anchor_bottom = 1.0
-	cons_row.offset_left = -140; cons_row.offset_right = 140; cons_row.offset_top = -194; cons_row.offset_bottom = -134
+	cons_row.offset_left = -174; cons_row.offset_right = 174; cons_row.offset_top = -194; cons_row.offset_bottom = -134
 	cons_row.alignment = BoxContainer.ALIGNMENT_CENTER
-	cons_row.add_theme_constant_override("separation", 10)
+	cons_row.add_theme_constant_override("separation", 8)
 	cons_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(cons_row)
 	var item_defs := [
-		{"id": "steak", "bg": Color(0.68, 0.24, 0.12, 0.92), "br": Color(1.0, 0.72, 0.35)},
-		{"id": "mojo",  "bg": Color(0.82, 0.14, 0.18, 0.92), "br": Color(1.0, 0.55, 0.55)},
-		{"id": "tiger", "bg": Color(0.86, 0.58, 0.08, 0.92), "br": Color(1.0, 0.92, 0.42)},
-		{"id": "herb",  "bg": Color(0.12, 0.62, 0.26, 0.92), "br": Color(0.45, 1.0, 0.55)},
+		{"id": "medkit", "bg": Color(0.76, 0.18, 0.22, 0.92), "br": Color(1.0, 0.64, 0.64)},
+		{"id": "steak",  "bg": Color(0.68, 0.24, 0.12, 0.92), "br": Color(1.0, 0.72, 0.35)},
+		{"id": "mojo",   "bg": Color(0.82, 0.14, 0.18, 0.92), "br": Color(1.0, 0.55, 0.55)},
+		{"id": "tiger",  "bg": Color(0.86, 0.58, 0.08, 0.92), "br": Color(1.0, 0.92, 0.42)},
+		{"id": "herb",   "bg": Color(0.12, 0.62, 0.26, 0.92), "br": Color(0.45, 1.0, 0.55)},
 	]
 	for id_d in item_defs:
 		var ck: String = str(id_d["id"])
@@ -575,11 +639,17 @@ func _build_hud() -> void:
 	_reload_pad = _RoundPad.new("RELOAD", Color(0.16, 0.22, 0.34, 0.90), Color(0.95, 0.76, 0.22), 11, func() -> void: reload_pressed.emit())
 	_switch_pad = _RoundPad.new("GUN\n⇄", Color(0.24, 0.34, 0.52, 0.92), Color(0.65, 0.85, 1.0), 12, func() -> void: switch_gun_pressed.emit())
 	_heal_pad = _RoundPad.new("HEAL", Color(0.16, 0.52, 0.26, 0.92), Color(0.55, 1.0, 0.70), 11, func() -> void: medkit_pressed.emit())
+	_bag_pad = _RoundPad.new("BAG\n[0]", Color(0.44, 0.28, 0.12, 0.92), Color(1.0, 0.78, 0.30), 11, func() -> void: _open_bag_modal())
 
-	for p in [_fire_pad, _scope_pad, _jump_pad, _crouch_pad, _bomb_pad, _bomb_cyc_pad, _shield_pad, _reload_pad, _switch_pad, _heal_pad]:
+	_drive_pad = _RoundPad.new("DRIVE\nCAR", Color(0.14, 0.62, 0.36, 0.94), Color.WHITE, 14, func() -> void: drive_pressed.emit())
+	_drive_pad.anchor_left = 1.0; _drive_pad.anchor_right = 1.0; _drive_pad.anchor_top = 0.5; _drive_pad.anchor_bottom = 0.5
+	_drive_pad.offset_left = -168; _drive_pad.offset_right = -78; _drive_pad.offset_top = -24; _drive_pad.offset_bottom = 66
+	_drive_pad.visible = false
+
+	for p in [_fire_pad, _scope_pad, _jump_pad, _crouch_pad, _bomb_pad, _bomb_cyc_pad, _shield_pad, _reload_pad, _switch_pad, _heal_pad, _bag_pad, _drive_pad]:
 		root.add_child(p)
 
-	_combat_pads.append_array([_fire_pad, _scope_pad, _jump_pad, _crouch_pad, _bomb_pad, _bomb_cyc_pad, _shield_pad, _reload_pad, _switch_pad, _heal_pad])
+	_combat_pads.append_array([_fire_pad, _scope_pad, _jump_pad, _crouch_pad, _bomb_pad, _bomb_cyc_pad, _shield_pad, _reload_pad, _switch_pad, _heal_pad, _bag_pad, _drive_pad])
 	_layout_widgets = {
 		"joy": _joy_panel,
 		"fire": _fire_pad,
@@ -591,6 +661,7 @@ func _build_hud() -> void:
 		"reload": _reload_pad,
 		"gun_switch": _switch_pad,
 		"heal": _heal_pad,
+		"bag": _bag_pad,
 	}
 
 	# Plane EJECT & Skydive CHUTE Multi-Touch Pads
@@ -609,6 +680,8 @@ func _build_hud() -> void:
 
 	_all_tap_pads.append_array(_combat_pads)
 	_all_tap_pads.append_array([_set_pad, _eject_pad, _chute_pad])
+
+	_build_map_and_bag_modals(root)
 
 	# End-of-Match Overlay (Uses real Godot Buttons cleanly since touches reset on end screen)
 	_end_overlay = Panel.new()
@@ -638,6 +711,222 @@ func _build_hud() -> void:
 	lob_b.anchor_left = 0.5; lob_b.anchor_right = 0.5; lob_b.anchor_top = 0.60
 	lob_b.offset_left = 15; lob_b.offset_right = 225; lob_b.offset_bottom = 58
 	_end_overlay.add_child(lob_b)
+
+
+func _build_map_and_bag_modals(root: Control) -> void:
+	# 1. Expandable Interactive Keraniganj Tactical Map (Zoom In/Out, Place Names, Favorites Marker!)
+	_map_modal = ColorRect.new()
+	_map_modal.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_map_modal.color = Color(0.02, 0.04, 0.08, 0.86)
+	_map_modal.visible = false
+	root.add_child(_map_modal)
+
+	var m_card := Panel.new()
+	m_card.anchor_left = 0.5; m_card.anchor_right = 0.5; m_card.anchor_top = 0.5; m_card.anchor_bottom = 0.5
+	m_card.offset_left = -460; m_card.offset_right = 460; m_card.offset_top = -315; m_card.offset_bottom = 315
+	m_card.add_theme_stylebox_override("panel", _panel_style(Color(0.06, 0.09, 0.14, 0.96), Color(1.0, 0.74, 0.20)))
+	_map_modal.add_child(m_card)
+
+	var m_hdr := _lbl("KERANIGANJ TACTICAL MAP (760m) · TAP TO MARK · DRAG TO PAN", 16, Color(1.0, 0.84, 0.28))
+	m_hdr.position = Vector2(20, 12); m_hdr.size = Vector2(680, 26)
+	m_card.add_child(m_hdr)
+
+	var close_m := _menu_btn("CLOSE [X]", Color(0.76, 0.18, 0.18), Color.WHITE, func() -> void: _map_modal.visible = false)
+	close_m.position = Vector2(780, 8); close_m.size = Vector2(124, 34)
+	m_card.add_child(close_m)
+
+	var clip := Control.new()
+	clip.position = Vector2(18, 48); clip.size = Vector2(560, 560)
+	clip.clip_contents = true
+	m_card.add_child(clip)
+
+	_big_map = _BigMapCanvas.new()
+	_big_map.size = Vector2(560, 560)
+	_big_map.marker_toggled.connect(func(active: bool, wpos: Vector2) -> void:
+		map_marker_changed.emit(active, wpos)
+	)
+	clip.add_child(_big_map)
+
+	# Right Controls & POI Legend Panel
+	var side := VBoxContainer.new()
+	side.position = Vector2(598, 52); side.size = Vector2(304, 550)
+	side.add_theme_constant_override("separation", 10)
+	m_card.add_child(side)
+
+	var z_row := HBoxContainer.new()
+	z_row.add_theme_constant_override("separation", 8)
+	side.add_child(z_row)
+	var zin := _menu_btn("ZOOM +", Color(0.16, 0.44, 0.76), Color.WHITE, func() -> void: _big_map.adjust_zoom(0.45))
+	zin.custom_minimum_size = Vector2(92, 42)
+	var zout := _menu_btn("ZOOM -", Color(0.16, 0.44, 0.76), Color.WHITE, func() -> void: _big_map.adjust_zoom(-0.45))
+	zout.custom_minimum_size = Vector2(92, 42)
+	var zrst := _menu_btn("RESET", Color(0.24, 0.28, 0.36), Color.WHITE, func() -> void: _big_map.reset_view())
+	zrst.custom_minimum_size = Vector2(92, 42)
+	z_row.add_child(zin); z_row.add_child(zout); z_row.add_child(zrst)
+
+	var clr_mk := _menu_btn("CLEAR FAVORITE MARK ★", Color(0.56, 0.24, 0.14), Color(1.0, 0.88, 0.44), func() -> void:
+		_big_map.clear_marker()
+		map_marker_changed.emit(false, Vector2.ZERO)
+	)
+	clr_mk.custom_minimum_size = Vector2(290, 40)
+	side.add_child(clr_mk)
+
+	var poi_title := _lbl("KERANIGANJ LANDMARKS (TAP TO MARK)", 14, Color(0.55, 0.90, 1.0))
+	side.add_child(poi_title)
+	for poi in KeraniganjMap.POIS:
+		var p_pos: Vector2 = poi["pos"] as Vector2
+		var pb := _menu_btn("%s\n%s" % [str(poi["name"]), str(poi["sub"])], Color(0.12, 0.17, 0.25), poi["col"] as Color, func() -> void:
+			_big_map.set_marker_world(p_pos)
+			map_marker_changed.emit(true, p_pos)
+		)
+		pb.custom_minimum_size = Vector2(290, 56)
+		side.add_child(pb)
+
+	var leg := _lbl("BLUE: Safe Zone · WHITE: Next Zone · CYAN: Vehicles · ★: Waypoint", 11, Color(0.75, 0.82, 0.90))
+	leg.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	side.add_child(leg)
+
+	# 2. Tactical Backpack Drawer Modal (Bullets, Medkits, Guns, Bombs, Scopes & Gun Accessories)
+	_bag_modal = ColorRect.new()
+	_bag_modal.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_bag_modal.color = Color(0.02, 0.04, 0.08, 0.82)
+	_bag_modal.visible = false
+	root.add_child(_bag_modal)
+
+	var b_card := Panel.new()
+	b_card.anchor_left = 0.5; b_card.anchor_right = 0.5; b_card.anchor_top = 0.5; b_card.anchor_bottom = 0.5
+	b_card.offset_left = -430; b_card.offset_right = 430; b_card.offset_top = -290; b_card.offset_bottom = 290
+	b_card.add_theme_stylebox_override("panel", _panel_style(Color(0.06, 0.09, 0.14, 0.96), Color(1.0, 0.74, 0.20)))
+	_bag_modal.add_child(b_card)
+
+	_bag_hdr = _lbl("TACTICAL BACKPACK & ATTACHMENTS", 18, Color(1.0, 0.84, 0.28))
+	_bag_hdr.position = Vector2(22, 14); _bag_hdr.size = Vector2(680, 28)
+	b_card.add_child(_bag_hdr)
+
+	var close_b := _menu_btn("CLOSE [X]", Color(0.76, 0.18, 0.18), Color.WHITE, func() -> void: _bag_modal.visible = false)
+	close_b.position = Vector2(720, 10); close_b.size = Vector2(124, 34)
+	b_card.add_child(close_b)
+
+	var sc := ScrollContainer.new()
+	sc.position = Vector2(20, 54); sc.size = Vector2(820, 514)
+	b_card.add_child(sc)
+	_bag_list = VBoxContainer.new()
+	_bag_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_bag_list.add_theme_constant_override("separation", 8)
+	sc.add_child(_bag_list)
+
+
+func _open_full_map() -> void:
+	_reset_touch_states()
+	if _map_modal != null:
+		_map_modal.visible = true
+
+
+func _open_bag_modal() -> void:
+	_reset_touch_states()
+	if _bag_modal == null or _cached_player == null:
+		return
+	_refresh_bag_contents()
+	_bag_modal.visible = true
+
+
+func _refresh_bag_contents() -> void:
+	if _bag_list == null or _cached_player == null:
+		return
+	for ch in _bag_list.get_children():
+		ch.queue_free()
+	var pl := _cached_player
+	_bag_hdr.text = "BACKPACK · AMMO: %d · ARMOR: %d · ITEMS: %d/24" % [pl.reserve_ammo, int(pl.armor), pl.backpack_items.size()]
+
+	# Equipped Guns & Active Scope/Accessories
+	_bag_list.add_child(_lbl("EQUIPPED WEAPONS & ACCESSORIES", 14, Color(0.45, 0.90, 1.0)))
+	for gid in [pl.primary_gun, pl.secondary_gun, pl.melee_weapon_id]:
+		if gid == "":
+			continue
+		var st: Dictionary = ArmoryDB.get_weapon(gid)
+		var is_m: bool = bool(st.get("melee", false))
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 8)
+		var b_eq := _menu_btn(str(st.get("name", gid.to_upper())) + (" [ACTIVE]" if gid == pl.weapon_id else ""), Color(0.18, 0.34, 0.56) if gid == pl.weapon_id else Color(0.14, 0.20, 0.28), Color.WHITE, func() -> void:
+			pl.equip_weapon(gid)
+			_refresh_bag_contents()
+		)
+		b_eq.custom_minimum_size = Vector2(240, 42)
+		row.add_child(b_eq)
+		if not is_m:
+			var atts: Dictionary = pl.get_weapon_atts(gid)
+			for slot in ["scope", "muzzle", "grip", "mag", "stock"]:
+				var aid: String = str(atts.get(slot, ""))
+				var slot_lbl: String = str(ArmoryDB.get_attachment(aid).get("short", slot.to_upper())) if aid != "" else slot.to_upper()
+				var ab := _menu_btn(slot_lbl, Color(0.20, 0.44, 0.28) if aid != "" else Color(0.12, 0.14, 0.18), Color.WHITE if aid != "" else Color(0.55, 0.60, 0.68), func() -> void:
+					if aid != "" and pl.backpack_items.size() < 24:
+						atts[slot] = ""
+						pl.backpack_items.append(aid)
+						_refresh_bag_contents()
+				)
+				ab.custom_minimum_size = Vector2(106, 42)
+				row.add_child(ab)
+		_bag_list.add_child(row)
+
+	# Spare Scopes & Gun Accessories in Backpack (Tap to Equip onto active gun!)
+	_bag_list.add_child(_lbl("SPARE SCOPES & GUN ACCESSORIES IN BAG (TAP TO EQUIP)", 14, Color(1.0, 0.82, 0.32)))
+	if pl.backpack_items.is_empty():
+		_bag_list.add_child(_lbl("  Bag empty — loot Scopes (2X/4X/8X), Silencers, Grips, Ext.Mags on Keraniganj!", 13, Color(0.65, 0.72, 0.80)))
+	else:
+		for i in pl.backpack_items.size():
+			var aid: String = pl.backpack_items[i]
+			var sp: Dictionary = ArmoryDB.get_attachment(aid)
+			var row := HBoxContainer.new()
+			row.add_theme_constant_override("separation", 8)
+			var eb := _menu_btn("EQUIP %s (%s)" % [str(sp.get("name", aid)), str(sp.get("slot", "")).to_upper()], Color(0.16, 0.46, 0.66), Color.WHITE, func() -> void:
+				var msg: String = pl.equip_bag_attachment(i)
+				if msg != "":
+					show_kill_feed(msg)
+				_refresh_bag_contents()
+			)
+			eb.custom_minimum_size = Vector2(420, 38)
+			var db := _menu_btn("DROP", Color(0.58, 0.18, 0.18), Color.WHITE, func() -> void:
+				pl.backpack_items.remove_at(i)
+				_refresh_bag_contents()
+			)
+			db.custom_minimum_size = Vector2(110, 38)
+			row.add_child(eb); row.add_child(db)
+			_bag_list.add_child(row)
+
+	# Consumables & Medkits
+	_bag_list.add_child(_lbl("MEDKITS, DRINKS & DESI SUPPLIES (TAP TO USE)", 14, Color(0.40, 0.96, 0.56)))
+	var c_row := HBoxContainer.new()
+	c_row.add_theme_constant_override("separation", 8)
+	for ck in ["medkit", "steak", "mojo", "tiger", "herb"]:
+		var cnt: int = int(pl.consumables.get(ck, 0))
+		var cb := _menu_btn("%s [%d]" % [str(ArmoryDB.CONSUMABLES[ck]["short"]), cnt], Color(0.18, 0.42, 0.24) if cnt > 0 else Color(0.14, 0.16, 0.20), Color.WHITE, func() -> void:
+			consume_pressed.emit(ck)
+			_refresh_bag_contents()
+		)
+		cb.custom_minimum_size = Vector2(148, 42)
+		c_row.add_child(cb)
+	_bag_list.add_child(c_row)
+
+	# Bombs & Gloo Walls
+	_bag_list.add_child(_lbl("BOMBS & GLOO WALLS (TAP TO SELECT)", 14, Color(1.0, 0.58, 0.24)))
+	var b_row := HBoxContainer.new()
+	b_row.add_theme_constant_override("separation", 8)
+	for bspec in ArmoryDB.BOMBS:
+		var bid: String = str(bspec["id"])
+		var bcnt: int = int(pl.bomb_bag.get(bid, 0))
+		var bb := _menu_btn("%s [%d]" % [str(bspec["name"]).split(" ")[0], bcnt], Color(0.56, 0.30, 0.12) if pl.active_bomb == bid else Color(0.16, 0.20, 0.28), Color.WHITE, func() -> void:
+			pl.active_bomb = bid
+			_refresh_bag_contents()
+		)
+		bb.custom_minimum_size = Vector2(148, 40)
+		b_row.add_child(bb)
+	var gb := _menu_btn("GLOO WALL [%d]" % pl.shields, Color(0.12, 0.48, 0.72), Color.WHITE, func() -> void:
+		_bag_modal.visible = false
+		shield_pressed.emit()
+	)
+	gb.custom_minimum_size = Vector2(156, 40)
+	b_row.add_child(gb)
+	_bag_list.add_child(b_row)
 
 
 func _menu_btn(txt: String, bg: Color, fg: Color, cb: Callable) -> Button:
@@ -830,33 +1119,35 @@ class _CrosshairView extends Control:
 			for sx in [-1.0, 1.0]:
 				for sy in [-1.0, 1.0]:
 					draw_line(Vector2(sx * r0, sy * r0), Vector2(sx * r1, sy * r1), h_col, w)
-		if hit_t > 0.0:
-			var hc := Color(1.0, 0.20, 0.14, minf(1.0, hit_t * 5.0)) if hit_hs else Color(1.0, 0.85, 0.22, minf(1.0, hit_t * 5.0))
-			draw_line(Vector2(-11, -11), Vector2(-4, -4), hc, 2.4)
-			draw_line(Vector2(4, 4), Vector2(11, 11), hc, 2.4)
-			draw_line(Vector2(11, -11), Vector2(4, -4), hc, 2.4)
-			draw_line(Vector2(-4, 4), Vector2(-11, 11), hc, 2.4)
 
 
 class _MinimapView extends Control:
 	var p_pos := Vector3.ZERO
 	var p_yaw: float = 0.0
 	var z_c := Vector2.ZERO
-	var z_r: float = 140.0
+	var z_r: float = 380.0
 	var n_c := Vector2.ZERO
-	var n_r: float = 90.0
+	var n_r: float = 220.0
 	var pl_pos := Vector3.ZERO
 	var in_plane: bool = false
 	var enemies: Array[Vector2] = []
+	var veh_pts: Array[Vector2] = []
+	var has_mark: bool = false
+	var mark_pos := Vector2.ZERO
 
-	func update_data(pp: Vector3, py: float, zc: Vector2, zr: float, nc: Vector2, nr: float, plane_p: Vector3, ip: bool, bots: Array) -> void:
+	func update_data(pp: Vector3, py: float, zc: Vector2, zr: float, nc: Vector2, nr: float, plane_p: Vector3, ip: bool, bots: Array, vehicles: Array = [], m_act: bool = false, m_pos: Vector2 = Vector2.ZERO) -> void:
 		p_pos = pp; p_yaw = py; z_c = zc; z_r = zr; n_c = nc; n_r = nr; pl_pos = plane_p; in_plane = ip
+		has_mark = m_act; mark_pos = m_pos
 		enemies.clear()
 		for b in bots:
 			if b is FighterActor and (b as FighterActor).phase == FighterActor.Phase.GROUND:
 				var bp: Vector3 = (b as FighterActor).global_position
-				if pp.distance_to(bp) < 55.0:
+				if pp.distance_to(bp) < 85.0:
 					enemies.append(Vector2(bp.x, bp.z))
+		veh_pts.clear()
+		for v in vehicles:
+			if v is VehicleActor and not (v as VehicleActor).is_wreck:
+				veh_pts.append(Vector2((v as VehicleActor).global_position.x, (v as VehicleActor).global_position.z))
 		queue_redraw()
 
 	func _to_map(wx: float, wz: float) -> Vector2:
@@ -864,25 +1155,221 @@ class _MinimapView extends Control:
 		return Vector2((wx + half) / (half * 2.0) * size.x, (wz + half) / (half * 2.0) * size.y)
 
 	func _draw() -> void:
-		draw_rect(Rect2(Vector2.ZERO, size), Color(0.14, 0.24, 0.16, 0.95))
-		var r_y: float = _to_map(0.0, 118.0).y
-		draw_rect(Rect2(Vector2(0, r_y), Vector2(size.x, size.y - r_y)), Color(0.12, 0.36, 0.56))
-		var mid: Vector2 = size * 0.5
-		draw_line(Vector2(mid.x, 0), Vector2(mid.x, size.y), Color(0.28, 0.30, 0.34), 4.0)
-		draw_line(Vector2(0, mid.y), Vector2(size.x, mid.y), Color(0.28, 0.30, 0.34), 4.0)
+		draw_rect(Rect2(Vector2.ZERO, size), Color(0.13, 0.24, 0.16, 0.96))
+		# Ainta Lake & Sandbank
+		var l_tl: Vector2 = _to_map(KeraniganjMap.AINTA_LAKE_RECT.position.x, KeraniganjMap.AINTA_LAKE_RECT.position.y)
+		var l_br: Vector2 = _to_map(KeraniganjMap.AINTA_LAKE_RECT.end.x, KeraniganjMap.AINTA_LAKE_RECT.end.y)
+		draw_rect(Rect2(l_tl - Vector2(6, 6), (l_br - l_tl) + Vector2(12, 12)), Color(0.68, 0.58, 0.36, 0.7))
+		draw_rect(Rect2(l_tl, l_br - l_tl), Color(0.10, 0.38, 0.62, 0.95))
+
+		# Connected Keraniganj Road Network
+		for seg in KeraniganjMap.ROAD_SEGMENTS:
+			var a: Vector2 = _to_map((seg[0] as Vector2).x, (seg[0] as Vector2).y)
+			var b: Vector2 = _to_map((seg[1] as Vector2).x, (seg[1] as Vector2).y)
+			draw_line(a, b, Color(0.48, 0.36, 0.28) if bool(seg[3]) else Color(0.32, 0.35, 0.40), 2.5)
+
+		# 5 Keraniganj POI Labels
+		var f: Font = ThemeDB.fallback_font
+		for poi in KeraniganjMap.POIS:
+			var pp: Vector2 = _to_map((poi["pos"] as Vector2).x, (poi["pos"] as Vector2).y)
+			draw_circle(pp, 3.0, poi["col"] as Color)
+			draw_string(f, pp + Vector2(-16, -5), str(poi["name"]).substr(0, 5), HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(0.95, 0.95, 0.95, 0.85))
 
 		var sc: float = size.x / (KeraniganjMap.MAP_HALF * 2.0)
-		draw_arc(_to_map(z_c.x, z_c.y), z_r * sc, 0.0, TAU, 40, Color(0.24, 0.65, 1.0, 0.9), 2.0)
-		draw_arc(_to_map(n_c.x, n_c.y), n_r * sc, 0.0, TAU, 36, Color(1.0, 1.0, 1.0, 0.75), 1.5)
+		draw_arc(_to_map(z_c.x, z_c.y), z_r * sc, 0.0, TAU, 44, Color(0.24, 0.65, 1.0, 0.92), 1.8)
+		draw_arc(_to_map(n_c.x, n_c.y), n_r * sc, 0.0, TAU, 38, Color(1.0, 1.0, 1.0, 0.78), 1.3)
 
+		for vp in veh_pts:
+			draw_rect(Rect2(_to_map(vp.x, vp.y) - Vector2(2, 2), Vector2(4, 4)), Color(0.24, 0.88, 1.0, 0.85))
 		for e in enemies:
-			draw_circle(_to_map(e.x, e.y), 2.5, Color(1.0, 0.25, 0.25))
+			draw_circle(_to_map(e.x, e.y), 2.4, Color(1.0, 0.25, 0.25))
+
+		if has_mark:
+			var mp: Vector2 = _to_map(mark_pos.x, mark_pos.y)
+			draw_circle(mp, 4.5, Color(1.0, 0.84, 0.16))
+			draw_line(_to_map(p_pos.x, p_pos.z).clamp(Vector2(4, 4), size - Vector2(4, 4)), mp, Color(1.0, 0.86, 0.22, 0.6), 1.2)
 
 		if in_plane:
-			draw_line(_to_map(-120.0, -120.0), _to_map(120.0, 110.0), Color(1.0, 0.85, 0.25, 0.65), 1.5)
-			draw_circle(_to_map(pl_pos.x, pl_pos.z), 5.0, Color(1.0, 0.85, 0.15))
+			draw_line(_to_map(-395.0, -360.0), _to_map(395.0, 360.0), Color(1.0, 0.85, 0.25, 0.72), 1.6)
+			draw_circle(_to_map(pl_pos.x, pl_pos.z), 4.8, Color(1.0, 0.85, 0.15))
 		else:
 			var pm: Vector2 = _to_map(p_pos.x, p_pos.z).clamp(Vector2(4, 4), size - Vector2(4, 4))
-			draw_circle(pm, 4.5, Color(0.2, 1.0, 0.4))
-			var dir_v := Vector2(sin(p_yaw), cos(p_yaw)) * 8.0
+			draw_circle(pm, 4.2, Color(0.2, 1.0, 0.4))
+			var dir_v := Vector2(sin(p_yaw), cos(p_yaw)) * 7.5
 			draw_line(pm, pm + dir_v, Color.WHITE, 2.0)
+
+
+class _BigMapCanvas extends Control:
+	signal marker_toggled(active: bool, world_pos: Vector2)
+
+	var zoom: float = 1.0
+	var pan := Vector2.ZERO
+	var _dragging: bool = false
+	var _moved: float = 0.0
+
+	var p_pos := Vector3.ZERO
+	var p_yaw: float = 0.0
+	var z_c := Vector2.ZERO
+	var z_r: float = 380.0
+	var n_c := Vector2.ZERO
+	var n_r: float = 220.0
+	var pl_pos := Vector3.ZERO
+	var in_plane: bool = false
+	var enemies: Array[Vector2] = []
+	var vehs: Array[Dictionary] = []
+	var has_mark: bool = false
+	var mark_pos := Vector2.ZERO
+
+	func adjust_zoom(dz: float) -> void:
+		zoom = clampf(zoom + dz, 1.0, 3.2)
+		if zoom <= 1.01:
+			pan = Vector2.ZERO
+		queue_redraw()
+
+	func reset_view() -> void:
+		zoom = 1.0
+		pan = Vector2.ZERO
+		queue_redraw()
+
+	func set_marker_world(wp: Vector2) -> void:
+		has_mark = true
+		mark_pos = wp
+		queue_redraw()
+
+	func clear_marker() -> void:
+		has_mark = false
+		queue_redraw()
+
+	func update_data(pp: Vector3, py: float, zc: Vector2, zr: float, nc: Vector2, nr: float, plane_p: Vector3, ip: bool, bots: Array, vehicles: Array, m_act: bool, m_pos: Vector2) -> void:
+		p_pos = pp; p_yaw = py; z_c = zc; z_r = zr; n_c = nc; n_r = nr; pl_pos = plane_p; in_plane = ip
+		has_mark = m_act; mark_pos = m_pos
+		enemies.clear()
+		for b in bots:
+			if b is FighterActor and (b as FighterActor).phase == FighterActor.Phase.GROUND:
+				var bp: Vector3 = (b as FighterActor).global_position
+				if pp.distance_to(bp) < 110.0:
+					enemies.append(Vector2(bp.x, bp.z))
+		vehs.clear()
+		for v in vehicles:
+			if v is VehicleActor and not (v as VehicleActor).is_wreck:
+				var va := v as VehicleActor
+				vehs.append({"pos": Vector2(va.global_position.x, va.global_position.z), "kind": va.kind.to_upper()})
+		queue_redraw()
+
+	func _world_to_canvas(wx: float, wz: float) -> Vector2:
+		var half: float = KeraniganjMap.MAP_HALF
+		var base := Vector2((wx + half) / (half * 2.0), (wz + half) / (half * 2.0)) * size
+		return (base - size * 0.5) * zoom + size * 0.5 + pan
+
+	func _canvas_to_world(cp: Vector2) -> Vector2:
+		var half: float = KeraniganjMap.MAP_HALF
+		var base: Vector2 = (cp - size * 0.5 - pan) / zoom + size * 0.5
+		return Vector2((base.x / size.x) * (half * 2.0) - half, (base.y / size.y) * (half * 2.0) - half)
+
+	func _gui_input(event: InputEvent) -> void:
+		if event is InputEventMouseButton:
+			var mb := event as InputEventMouseButton
+			if mb.button_index == MOUSE_BUTTON_WHEEL_UP and mb.pressed:
+				adjust_zoom(0.25)
+			elif mb.button_index == MOUSE_BUTTON_WHEEL_DOWN and mb.pressed:
+				adjust_zoom(-0.25)
+			elif mb.button_index == MOUSE_BUTTON_LEFT:
+				if mb.pressed:
+					_dragging = true; _moved = 0.0
+				else:
+					if _dragging and _moved < 10.0:
+						var wp: Vector2 = _canvas_to_world(mb.position).clamp(Vector2(-KeraniganjMap.MAP_HALF, -KeraniganjMap.MAP_HALF), Vector2(KeraniganjMap.MAP_HALF, KeraniganjMap.MAP_HALF))
+						has_mark = true; mark_pos = wp
+						marker_toggled.emit(true, wp)
+						queue_redraw()
+					_dragging = false
+		elif event is InputEventMouseMotion and _dragging:
+			var mm := event as InputEventMouseMotion
+			_moved += mm.relative.length()
+			if zoom > 1.02:
+				pan += mm.relative
+				var max_p: float = size.x * (zoom - 1.0) * 0.55
+				pan = pan.clamp(Vector2(-max_p, -max_p), Vector2(max_p, max_p))
+				queue_redraw()
+		elif event is InputEventScreenTouch:
+			var st := event as InputEventScreenTouch
+			if st.pressed:
+				_dragging = true; _moved = 0.0
+			else:
+				if _dragging and _moved < 12.0:
+					var wp: Vector2 = _canvas_to_world(st.position).clamp(Vector2(-KeraniganjMap.MAP_HALF, -KeraniganjMap.MAP_HALF), Vector2(KeraniganjMap.MAP_HALF, KeraniganjMap.MAP_HALF))
+					has_mark = true; mark_pos = wp
+					marker_toggled.emit(true, wp)
+					queue_redraw()
+				_dragging = false
+		elif event is InputEventScreenDrag and _dragging:
+			var sd := event as InputEventScreenDrag
+			_moved += sd.relative.length()
+			if zoom > 1.02:
+				pan += sd.relative
+				var max_p: float = size.x * (zoom - 1.0) * 0.55
+				pan = pan.clamp(Vector2(-max_p, -max_p), Vector2(max_p, max_p))
+				queue_redraw()
+
+	func _draw() -> void:
+		draw_rect(Rect2(Vector2.ZERO, size), Color(0.11, 0.22, 0.14))
+		# Grid lines
+		var step: float = size.x * 0.125 * zoom
+		if step > 12.0:
+			for gx in range(-8, 12):
+				var lx: float = fmod(float(gx) * step + pan.x, size.x)
+				draw_line(Vector2(lx, 0), Vector2(lx, size.y), Color(1, 1, 1, 0.05), 1.0)
+				draw_line(Vector2(0, lx), Vector2(size.x, lx), Color(1, 1, 1, 0.05), 1.0)
+
+		# Ainta Lake & Sand
+		var l_tl: Vector2 = _world_to_canvas(KeraniganjMap.AINTA_LAKE_RECT.position.x, KeraniganjMap.AINTA_LAKE_RECT.position.y)
+		var l_br: Vector2 = _world_to_canvas(KeraniganjMap.AINTA_LAKE_RECT.end.x, KeraniganjMap.AINTA_LAKE_RECT.end.y)
+		draw_rect(Rect2(l_tl - Vector2(14, 14) * zoom, (l_br - l_tl) + Vector2(28, 28) * zoom), Color(0.76, 0.66, 0.42, 0.78))
+		draw_rect(Rect2(l_tl, l_br - l_tl), Color(0.10, 0.42, 0.68, 0.96))
+
+		# Roads
+		for seg in KeraniganjMap.ROAD_SEGMENTS:
+			var a: Vector2 = _world_to_canvas((seg[0] as Vector2).x, (seg[0] as Vector2).y)
+			var b: Vector2 = _world_to_canvas((seg[1] as Vector2).x, (seg[1] as Vector2).y)
+			draw_line(a, b, Color(0.56, 0.40, 0.30) if bool(seg[3]) else Color(0.36, 0.40, 0.46), 4.0 * zoom)
+
+		# Safe zones
+		var sc: float = (size.x / (KeraniganjMap.MAP_HALF * 2.0)) * zoom
+		draw_arc(_world_to_canvas(z_c.x, z_c.y), z_r * sc, 0.0, TAU, 64, Color(0.24, 0.68, 1.0, 0.94), 2.5)
+		draw_arc(_world_to_canvas(n_c.x, n_c.y), n_r * sc, 0.0, TAU, 56, Color(1.0, 1.0, 1.0, 0.82), 1.8)
+
+		# Live Vehicles
+		var f: Font = ThemeDB.fallback_font
+		for v in vehs:
+			var vp: Vector2 = _world_to_canvas((v["pos"] as Vector2).x, (v["pos"] as Vector2).y)
+			draw_rect(Rect2(vp - Vector2(4, 4), Vector2(8, 8)), Color(0.24, 0.92, 1.0))
+			if zoom >= 1.4:
+				draw_string(f, vp + Vector2(6, 4), str(v["kind"]), HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(0.65, 0.95, 1.0))
+
+		# 5 Keraniganj Landmark Names & Details
+		for poi in KeraniganjMap.POIS:
+			var pp: Vector2 = _world_to_canvas((poi["pos"] as Vector2).x, (poi["pos"] as Vector2).y)
+			var col: Color = poi["col"] as Color
+			draw_circle(pp, 6.0, col)
+			var title: String = str(poi["name"])
+			var sub: String = str(poi["sub"])
+			draw_string(f, pp + Vector2(-42, -10), title, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color.WHITE)
+			draw_string(f, pp + Vector2(-42, 18), sub, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, col)
+
+		for e in enemies:
+			draw_circle(_world_to_canvas(e.x, e.y), 4.0, Color(1.0, 0.25, 0.25))
+
+		if in_plane:
+			draw_line(_world_to_canvas(-395.0, -360.0), _world_to_canvas(395.0, 360.0), Color(1.0, 0.85, 0.22, 0.85), 2.2)
+			draw_circle(_world_to_canvas(pl_pos.x, pl_pos.z), 7.5, Color(1.0, 0.86, 0.16))
+		else:
+			var pm: Vector2 = _world_to_canvas(p_pos.x, p_pos.z)
+			draw_circle(pm, 6.5, Color(0.22, 1.0, 0.42))
+			draw_line(pm, pm + Vector2(sin(p_yaw), cos(p_yaw)) * 13.0, Color.WHITE, 2.5)
+
+		if has_mark:
+			var mp: Vector2 = _world_to_canvas(mark_pos.x, mark_pos.y)
+			draw_circle(mp, 8.0, Color(1.0, 0.82, 0.14))
+			draw_arc(mp, 12.0, 0.0, TAU, 24, Color(1.0, 0.35, 0.20), 2.2)
+			var d_m: int = int(Vector2(p_pos.x, p_pos.z).distance_to(mark_pos))
+			draw_string(f, mp + Vector2(12, 4), "★ %dm" % d_m, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(1.0, 0.90, 0.32))

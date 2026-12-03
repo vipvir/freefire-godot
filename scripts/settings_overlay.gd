@@ -14,6 +14,7 @@ const CONTROL_BASE_RADII := {
 	"reload": 34.0,
 	"gun_switch": 38.0,
 	"heal": 34.0,
+	"bag": 33.0,
 }
 
 const CONTROL_COLORS := {
@@ -27,6 +28,7 @@ const CONTROL_COLORS := {
 	"reload": Color(0.95, 0.76, 0.18),
 	"gun_switch": Color(0.32, 0.56, 0.92),
 	"heal": Color(0.24, 0.92, 0.54),
+	"bag": Color(0.94, 0.64, 0.22),
 }
 
 var _built: bool = false
