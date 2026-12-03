@@ -187,6 +187,8 @@ static func _find_bone_smart(skel: Skeleton3D, exact_names: Array, sub_patterns:
 				continue
 			if "fore" in bname and not ("fore" in pat_l):
 				continue
+			if "headtop" in bname or "headwear" in bname:
+				continue
 			if pat_l in bname and bname.length() < best_len:
 				best_idx = i
 				best_len = bname.length()
@@ -201,9 +203,21 @@ static func cache_bones(skel: Skeleton3D) -> Dictionary:
 		return result
 
 	var specs: Dictionary = {
+		"hips": {
+			"exact": ["Hips", "mixamorig:Hips", "mixamorig_Hips"],
+			"sub": ["hips", "pelvis", "spine_01"],
+		},
+		"spine": {
+			"exact": ["Spine", "mixamorig:Spine", "mixamorig_Spine"],
+			"sub": ["spine_0", "bip001 spine_", "spine_02"],
+		},
 		"spine2": {
 			"exact": ["Spine2", "mixamorig:Spine2", "mixamorig_Spine2", "Spine1", "mixamorig:Spine1", "mixamorig_Spine1"],
 			"sub": ["spine2", "spine_03", "spine1", "spine_02"],
+		},
+		"head": {
+			"exact": ["Head", "mixamorig:Head", "mixamorig_Head"],
+			"sub": ["head_0", "bip001 head", "head.x"],
 		},
 		"r_arm": {
 			"exact": ["RightArm", "mixamorig:RightArm", "mixamorig_RightArm"],
@@ -325,9 +339,25 @@ static func pose_lobby_hero(
 	var char_left: Vector3 = Vector3.UP.cross(fwd).normalized()
 	var char_right: Vector3 = -char_left
 
-	var sway: float = sin(breath_time * 1.8) * 0.018
+	var t: float = breath_time
+	var breath: float = sin(t * 2.05)
+	var shift: float = sin(t * 0.92)
+	var inspect: float = sin(t * 1.38 + 0.6)
+	var sway: float = breath * 0.030
 
-	# Confident balanced leg stance (feet slightly apart)
+	# 1. Fluid upper-body breathing + weight shift on Spine & Head look
+	var spine: int = int(bones.get("spine", -1))
+	var spine2: int = int(bones.get("spine2", -1))
+	var head: int = int(bones.get("head", -1))
+	if spine >= 0 and spine2 >= 0:
+		var spine_dir: Vector3 = (Vector3.UP + char_left * (shift * 0.042) + fwd * (0.02 + breath * 0.026)).normalized()
+		aim_bone_world(skel, spine, spine2, spine_dir)
+	if head >= 0:
+		var rest_h: Quaternion = skel.get_bone_rest(head).basis.get_rotation_quaternion()
+		var gaze_q := Quaternion(Vector3.UP, shift * 0.09 + inspect * 0.04) * Quaternion(Vector3.RIGHT, -0.04 + breath * 0.025)
+		skel.set_bone_pose_rotation(head, rest_h * gaze_q)
+
+	# 2. Athletic combat leg stance with subtle weight-transfer flex
 	var l_thigh: int = int(bones.get("l_thigh", -1))
 	var l_shin: int = int(bones.get("l_shin", -1))
 	var l_foot: int = int(bones.get("l_foot", -1))
@@ -336,14 +366,14 @@ static func pose_lobby_hero(
 	var r_foot: int = int(bones.get("r_foot", -1))
 
 	if l_thigh >= 0 and l_shin >= 0:
-		aim_bone_world(skel, l_thigh, l_shin, (Vector3.DOWN + char_left * 0.08 + fwd * 0.05).normalized())
+		aim_bone_world(skel, l_thigh, l_shin, (Vector3.DOWN + char_left * (0.10 + shift * 0.02) + fwd * 0.09).normalized())
 		if l_foot >= 0:
-			aim_bone_world(skel, l_shin, l_foot, (Vector3.DOWN + char_left * 0.04).normalized())
+			aim_bone_world(skel, l_shin, l_foot, (Vector3.DOWN + char_left * 0.04 - fwd * 0.04).normalized())
 
 	if r_thigh >= 0 and r_shin >= 0:
-		aim_bone_world(skel, r_thigh, r_shin, (Vector3.DOWN + char_right * 0.08 - fwd * 0.07).normalized())
+		aim_bone_world(skel, r_thigh, r_shin, (Vector3.DOWN + char_right * (0.10 - shift * 0.02) - fwd * 0.09).normalized())
 		if r_foot >= 0:
-			aim_bone_world(skel, r_shin, r_foot, (Vector3.DOWN + char_right * 0.04 - fwd * 0.03).normalized())
+			aim_bone_world(skel, r_shin, r_foot, (Vector3.DOWN + char_right * 0.04 - fwd * 0.04).normalized())
 
 	var r_arm: int = int(bones.get("r_arm", -1))
 	var r_fore: int = int(bones.get("r_fore", -1))
@@ -359,32 +389,29 @@ static func pose_lobby_hero(
 
 	var gun_dir: Vector3
 	if is_jharu:
-		# Proud Desi Heroine Melee Stance: Jharu held upright-diagonal to her right side, left hand at hip
-		gun_dir = (Vector3.UP * (0.86 + sway * 0.5) + char_right * 0.42 + fwd * 0.20).normalized()
+		# Proud Free Fire Hero Melee Stance: Jharu held confidently with breathing heft & hip pose
+		gun_dir = (Vector3.UP * (0.85 + sway * 0.8) + char_right * (0.42 + inspect * 0.05) + fwd * (0.22 + breath * 0.04)).normalized()
 		if r_arm >= 0 and r_fore >= 0 and r_hand >= 0:
-			aim_bone_world(skel, r_arm, r_fore, (Vector3.DOWN * 0.78 + char_right * 0.30 + fwd * 0.22).normalized())
-			aim_bone_world(skel, r_fore, r_hand, (fwd * 0.55 + Vector3.UP * (0.68 + sway) + char_right * 0.12).normalized())
-		# Confident left hand resting near saree hip/waistline
+			aim_bone_world(skel, r_arm, r_fore, (Vector3.DOWN * 0.76 + char_right * (0.30 + shift * 0.03) + fwd * (0.24 + breath * 0.04)).normalized())
+			aim_bone_world(skel, r_fore, r_hand, (fwd * 0.56 + Vector3.UP * (0.68 + sway * 1.4) + char_right * (0.10 + inspect * 0.04)).normalized())
 		if l_arm >= 0 and l_fore >= 0 and l_hand >= 0:
-			aim_bone_world(skel, l_arm, l_fore, (Vector3.DOWN * 0.72 + char_left * 0.44 - fwd * 0.08).normalized())
-			aim_bone_world(skel, l_fore, l_hand, (Vector3.DOWN * 0.48 - char_left * 0.76 + fwd * 0.28).normalized())
+			aim_bone_world(skel, l_arm, l_fore, (Vector3.DOWN * 0.72 + char_left * (0.44 - shift * 0.03) - fwd * 0.08).normalized())
+			aim_bone_world(skel, l_fore, l_hand, (Vector3.DOWN * 0.46 - char_left * 0.76 + fwd * (0.28 + breath * 0.03)).normalized())
 	elif is_pistol:
-		# One-handed confident pistol carry slightly raised out in front-right
-		gun_dir = (fwd * 0.80 + char_left * 0.14 + Vector3.UP * (0.34 + sway)).normalized()
+		# One-handed tactical pistol idle with confident subtle aim sway
+		gun_dir = (fwd * 0.80 + char_left * (0.14 + inspect * 0.06) + Vector3.UP * (0.34 + sway * 1.3)).normalized()
 		if r_arm >= 0 and r_fore >= 0 and r_hand >= 0:
-			aim_bone_world(skel, r_arm, r_fore, (Vector3.DOWN * 0.65 + fwd * 0.35 + char_right * 0.18).normalized())
-			aim_bone_world(skel, r_fore, r_hand, (fwd * 0.72 + Vector3.UP * (0.45 + sway) + char_left * 0.12).normalized())
-		# Left arm rests confidently near left hip
+			aim_bone_world(skel, r_arm, r_fore, (Vector3.DOWN * 0.65 + fwd * 0.36 + char_right * 0.18).normalized())
+			aim_bone_world(skel, r_fore, r_hand, (fwd * 0.72 + Vector3.UP * (0.45 + sway * 1.4) + char_left * (0.12 + inspect * 0.04)).normalized())
 		if l_arm >= 0 and l_fore >= 0 and l_hand >= 0:
-			aim_bone_world(skel, l_arm, l_fore, (Vector3.DOWN * 0.84 + char_left * 0.22 - fwd * 0.06).normalized())
-			aim_bone_world(skel, l_fore, l_hand, (Vector3.DOWN * 0.65 - char_left * 0.24 + fwd * 0.32).normalized())
+			aim_bone_world(skel, l_arm, l_fore, (Vector3.DOWN * 0.84 + char_left * (0.22 - shift * 0.03) - fwd * 0.06).normalized())
+			aim_bone_world(skel, l_fore, l_hand, (Vector3.DOWN * 0.65 - char_left * 0.24 + fwd * (0.32 + breath * 0.04)).normalized())
 	else:
-		# Classic Free Fire two-handed across-chest rifle hold:
-		# Right hand holds grip at right abdomen; barrel aims ACROSS toward char_left + forward + slightly up!
-		gun_dir = (fwd * 0.56 + char_left * 0.76 + Vector3.UP * (0.20 + sway)).normalized()
+		# Classic Free Fire two-handed across-chest rifle hold with living breathing inspection
+		gun_dir = (fwd * (0.56 + inspect * 0.05) + char_left * (0.76 - inspect * 0.04) + Vector3.UP * (0.21 + sway * 1.3)).normalized()
 		if r_arm >= 0 and r_fore >= 0 and r_hand >= 0:
-			var r_upper: Vector3 = (Vector3.DOWN * 0.82 + char_right * 0.18 + fwd * 0.14).normalized()
-			var r_lower: Vector3 = (fwd * 0.78 + char_left * 0.42 + Vector3.UP * (0.18 + sway)).normalized()
+			var r_upper: Vector3 = (Vector3.DOWN * 0.82 + char_right * (0.18 + shift * 0.03) + fwd * 0.15).normalized()
+			var r_lower: Vector3 = (fwd * 0.78 + char_left * 0.42 + Vector3.UP * (0.19 + sway * 1.5)).normalized()
 			aim_bone_world(skel, r_arm, r_fore, r_upper)
 			aim_bone_world(skel, r_fore, r_hand, r_lower)
 

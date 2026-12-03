@@ -13,6 +13,7 @@ func _ready() -> void:
 	_build_command_deck()
 	_build_turntable()
 	_build_tactical_backdrop()
+	_build_hero_vfx()
 
 
 func _process(delta: float) -> void:
@@ -71,38 +72,61 @@ func _build_environment() -> void:
 
 
 func _build_lighting() -> void:
-	# Warm golden-hour directional sun with crisp nearby hero shadow frustum
+	# Warm golden-hour directional sun with crisp tight 10m soft shadow frustum on hero
 	var key_light := DirectionalLight3D.new()
-	key_light.light_color = Color(1.0, 0.88, 0.72)
-	key_light.light_energy = 1.85
+	key_light.light_color = Color(1.0, 0.90, 0.78)
+	key_light.light_energy = 1.75
 	key_light.shadow_enabled = true
-	key_light.directional_shadow_max_distance = 16.0
-	key_light.shadow_bias = 0.04
-	key_light.shadow_normal_bias = 1.6
+	key_light.directional_shadow_max_distance = 10.0
+	key_light.shadow_bias = 0.03
+	key_light.shadow_normal_bias = 1.4
+	key_light.shadow_blur = 2.2
 	key_light.rotation_degrees = Vector3(-28.0, 38.0, 0.0)
 	add_child(key_light)
 
-	# Cool evening sky rim light behind hero
-	var rim_light := DirectionalLight3D.new()
-	rim_light.light_color = Color(0.42, 0.72, 1.0)
-	rim_light.light_energy = 0.90
-	rim_light.shadow_enabled = false
-	rim_light.rotation_degrees = Vector3(-18.0, -138.0, 0.0)
-	add_child(rim_light)
+	# Cool tactical cyan rim light etching hero left/hair silhouette
+	var rim_left := SpotLight3D.new()
+	rim_left.light_color = Color(0.32, 0.78, 1.0)
+	rim_left.light_energy = 3.2
+	rim_left.spot_range = 8.0
+	rim_left.spot_angle = 44.0
+	rim_left.spot_attenuation = 0.65
+	rim_left.position = Vector3(-2.4, 2.35, -2.1)
+	rim_left.look_at(Vector3(0.0, 1.15, 0.0), Vector3.UP)
+	add_child(rim_left)
 
-	# Balanced soft studio fill on character's front & saree pleats
+	# Warm amber sunset rim light etching hero right/shoulder silhouette
+	var rim_right := SpotLight3D.new()
+	rim_right.light_color = Color(1.0, 0.60, 0.22)
+	rim_right.light_energy = 3.0
+	rim_right.spot_range = 8.0
+	rim_right.spot_angle = 44.0
+	rim_right.spot_attenuation = 0.65
+	rim_right.position = Vector3(2.3, 2.25, -2.2)
+	rim_right.look_at(Vector3(0.0, 1.15, 0.0), Vector3.UP)
+	add_child(rim_right)
+
+	# Soft studio key bounce illuminating hero face & eyes cleanly
 	var fill := OmniLight3D.new()
-	fill.light_color = Color(1.0, 0.92, 0.85)
-	fill.light_energy = 0.95
+	fill.light_color = Color(1.0, 0.94, 0.88)
+	fill.light_energy = 0.88
 	fill.omni_range = 6.5
-	fill.position = Vector3(-1.3, 1.85, 2.3)
+	fill.position = Vector3(-1.1, 1.85, 2.2)
 	add_child(fill)
+
+	# Pedestal amber up-glow bounce light onto lower saree/boots
+	var pad_bounce := OmniLight3D.new()
+	pad_bounce.light_color = Color(1.0, 0.74, 0.32)
+	pad_bounce.light_energy = 0.65
+	pad_bounce.omni_range = 3.2
+	pad_bounce.position = Vector3(0.0, 0.28, 0.75)
+	add_child(pad_bounce)
 
 	# Warm overhead gantry floodlight wash on backdrop crates & deck
 	var back_wash := OmniLight3D.new()
 	back_wash.light_color = Color(1.0, 0.68, 0.36)
-	back_wash.light_energy = 1.15
-	back_wash.omni_range = 10.5
+	back_wash.light_energy = 1.25
+	back_wash.omni_range = 11.5
 	back_wash.position = Vector3(0.0, 4.6, -5.8)
 	add_child(back_wash)
 
@@ -117,7 +141,8 @@ func _build_command_deck() -> void:
 	deck_mat.roughness_texture = concrete_maps["roughness"] as Texture2D
 	deck_mat.roughness = 0.92
 	deck_mat.metallic = 0.08
-	deck_mat.uv1_scale = Vector3(14.0, 14.0, 1.0)
+	deck_mat.uv1_scale = Vector3(12.0, 12.0, 1.0)
+	deck_mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 
 	var paint_yellow := _mat(Color(0.76, 0.56, 0.16), 0.82, 0.04)
 
@@ -425,9 +450,9 @@ func _make_concrete_maps() -> Dictionary:
 
 	_fill_normal_bytes(w, h, heights, 1.8, nrm)
 	return {
-		"albedo": ImageTexture.create_from_image(Image.create_from_data(w, h, false, Image.FORMAT_RGBA8, alb)),
-		"normal": ImageTexture.create_from_image(Image.create_from_data(w, h, false, Image.FORMAT_RGBA8, nrm)),
-		"roughness": ImageTexture.create_from_image(Image.create_from_data(w, h, false, Image.FORMAT_RGBA8, rgh)),
+		"albedo": _tex_from_bytes(w, h, alb),
+		"normal": _tex_from_bytes(w, h, nrm),
+		"roughness": _tex_from_bytes(w, h, rgh),
 	}
 
 
@@ -450,9 +475,75 @@ func _make_brushed_steel_maps() -> Dictionary:
 			alb[idx] = v; alb[idx + 1] = v; alb[idx + 2] = clampi(v + 8, 0, 255); alb[idx + 3] = 255
 	_fill_normal_bytes(w, h, heights, 1.4, nrm)
 	return {
-		"albedo": ImageTexture.create_from_image(Image.create_from_data(w, h, false, Image.FORMAT_RGBA8, alb)),
-		"normal": ImageTexture.create_from_image(Image.create_from_data(w, h, false, Image.FORMAT_RGBA8, nrm)),
+		"albedo": _tex_from_bytes(w, h, alb),
+		"normal": _tex_from_bytes(w, h, nrm),
 	}
+
+
+func _tex_from_bytes(w: int, h: int, data: PackedByteArray) -> ImageTexture:
+	var img := Image.create_from_data(w, h, false, Image.FORMAT_RGBA8, data)
+	img.generate_mipmaps()
+	return ImageTexture.create_from_image(img)
+
+
+func _build_hero_vfx() -> void:
+	# Free Fire style rising golden embers & tactical hologram summon aura
+	var pmat := ParticleProcessMaterial.new()
+	pmat.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_RING
+	pmat.emission_ring_axis = Vector3.UP
+	pmat.emission_ring_height = 0.15
+	pmat.emission_ring_radius = 1.65
+	pmat.emission_ring_inner_radius = 0.85
+	pmat.direction = Vector3(0.0, 1.0, 0.0)
+	pmat.spread = 14.0
+	pmat.gravity = Vector3(0.0, 0.12, 0.0)
+	pmat.initial_velocity_min = 0.28
+	pmat.initial_velocity_max = 0.65
+	pmat.scale_min = 0.45
+	pmat.scale_max = 1.25
+	pmat.color = Color(1.0, 0.80, 0.34, 0.85)
+
+	var spark_mat := StandardMaterial3D.new()
+	spark_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	spark_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	spark_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	spark_mat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	spark_mat.albedo_color = Color(1.0, 0.86, 0.42, 0.90)
+
+	var spark_mesh := QuadMesh.new()
+	spark_mesh.size = Vector2(0.032, 0.032)
+	spark_mesh.material = spark_mat
+
+	var embers := GPUParticles3D.new()
+	embers.name = "HeroEmbersVFX"
+	embers.amount = 96
+	embers.lifetime = 3.2
+	embers.preprocess = 2.0
+	embers.process_material = pmat
+	embers.draw_pass_1 = spark_mesh
+	embers.position = Vector3(0.0, 0.14, 0.0)
+	add_child(embers)
+
+	# Subtle translucent glowing hologram cylinder skirt around pedestal edge
+	var aura_mat := StandardMaterial3D.new()
+	aura_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	aura_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	aura_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	aura_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	aura_mat.albedo_color = Color(0.28, 0.72, 1.0, 0.08)
+
+	var aura := MeshInstance3D.new()
+	var cyl := CylinderMesh.new()
+	cyl.top_radius = 1.32
+	cyl.bottom_radius = 1.22
+	cyl.height = 0.35
+	cyl.radial_segments = 64
+	cyl.cap_top = false
+	cyl.cap_bottom = false
+	aura.mesh = cyl
+	aura.position.y = 0.22
+	aura.material_override = aura_mat
+	add_child(aura)
 
 
 func _fill_normal_bytes(w: int, h: int, heights: PackedFloat32Array, strength: float, out: PackedByteArray) -> void:

@@ -34,6 +34,11 @@ var _time: float = 0.0
 
 
 func _ready() -> void:
+	var vp: Viewport = get_viewport()
+	if vp != null:
+		vp.msaa_3d = Viewport.MSAA_4X
+		vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA
+
 	_stage = LobbyStage.new()
 	add_child(_stage)
 
@@ -71,7 +76,8 @@ func _process(delta: float) -> void:
 func _update_camera(delta: float) -> void:
 	if _camera == null:
 		return
-	var desired_pos: Vector3 = Vector3(0.0, 1.32, 2.05) if _is_closeup else Vector3(0.0, 1.15, 3.25)
+	var cine := Vector3(sin(_time * 0.55) * 0.028, cos(_time * 0.72) * 0.014, 0.0)
+	var desired_pos: Vector3 = (Vector3(0.0, 1.32, 2.05) if _is_closeup else Vector3(0.0, 1.15, 3.25)) + cine
 	var look_at_pt: Vector3 = Vector3(0.0, 1.28, 0.0) if _is_closeup else Vector3(0.0, 0.96, 0.0)
 	var desired_fov: float = 36.0 if _is_closeup else 42.0
 	_camera.global_position = _camera.global_position.lerp(desired_pos, minf(1.0, delta * 8.0))
@@ -133,10 +139,9 @@ func _load_character(char_id: String) -> void:
 	_skeleton = HumanoidPoser.find_skeleton(_model_root)
 	_bones = HumanoidPoser.cache_bones(_skeleton)
 
-	if char_id == "jorina":
-		_bind_jorina_materials(_model_root)
-		if _current_vault_idx > 0:
-			_apply_vault_style(_current_vault_idx)
+	_enhance_hero_materials(_model_root, char_id == "jorina")
+	if char_id == "jorina" and _current_vault_idx > 0:
+		_apply_vault_style(_current_vault_idx)
 
 	_gun_socket = Node3D.new()
 	_gun_socket.name = "LobbyGunSocket"
@@ -155,10 +160,11 @@ func _equip_weapon(weapon_id: String) -> void:
 	if _gun_socket == null or not is_instance_valid(_gun_socket):
 		return
 	_gun_node = HumanoidPoser.build_normalized_gun(weapon_id)
+	_enhance_hero_materials(_gun_node, false)
 	_gun_socket.add_child(_gun_node)
 
 
-func _bind_jorina_materials(node: Node) -> void:
+func _enhance_hero_materials(node: Node, bind_jorina: bool) -> void:
 	if node is MeshInstance3D:
 		var mi := node as MeshInstance3D
 		if mi.mesh != null:
@@ -168,22 +174,22 @@ func _bind_jorina_materials(node: Node) -> void:
 					mat = mi.mesh.surface_get_material(s_i)
 				if mat is BaseMaterial3D:
 					var dup := mat.duplicate() as BaseMaterial3D
+					dup.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+					var m_name: String = mat.resource_name.to_lower()
+					if not ("eye" in m_name or "skin" in m_name or "face" in m_name or "head" in m_name or "hair" in m_name):
+						dup.rim_enabled = true
+						dup.rim = 0.22
+						dup.rim_tint = 0.45
 					mi.set_surface_override_material(s_i, dup)
-					var m_name: String = mat.resource_name
-					if "saree" in m_name.to_lower() or "cloth" in m_name.to_lower():
-						_saree_mat = dup
-						_saree_mat.rim_enabled = true
-						_saree_mat.rim = 0.25
-						_saree_mat.rim_tint = 0.45
-					elif "blouse" in m_name.to_lower():
-						_blouse_mat = dup
-						_blouse_mat.rim_enabled = true
-						_blouse_mat.rim = 0.22
-						_blouse_mat.rim_tint = 0.45
-					elif "gold" in m_name.to_lower() or "trim" in m_name.to_lower():
-						_trim_mat = dup
+					if bind_jorina:
+						if "saree" in m_name or "cloth" in m_name:
+							_saree_mat = dup
+						elif "blouse" in m_name:
+							_blouse_mat = dup
+						elif "gold" in m_name or "trim" in m_name:
+							_trim_mat = dup
 	for child in node.get_children():
-		_bind_jorina_materials(child)
+		_enhance_hero_materials(child, bind_jorina)
 
 
 func _apply_vault_style(idx: int) -> void:
