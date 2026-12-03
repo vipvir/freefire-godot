@@ -8,6 +8,10 @@ static var selected_weapon: String = "jharu"
 static var selected_katana: String = "katana_0"
 static var selected_bomb: String = "bomb_frag"
 static var selected_gloowall: String = "gw_cyber"
+static var selected_outfit: String = "out_default"
+static var selected_headgear: String = "head_none"
+static var selected_backpack: String = "pack_olive"
+static var selected_gun_skin: String = "skin_default"
 static var selected_mode: String = "br_keraniganj"
 static var vault_style_idx: int = 0
 
@@ -59,6 +63,10 @@ static func ensure_loaded() -> void:
 		if cfg.has_section_key("loadout", "katana"): selected_katana = str(cfg.get_value("loadout", "katana"))
 		if cfg.has_section_key("loadout", "bomb"): selected_bomb = str(cfg.get_value("loadout", "bomb"))
 		if cfg.has_section_key("loadout", "gloowall"): selected_gloowall = str(cfg.get_value("loadout", "gloowall"))
+		if cfg.has_section_key("loadout", "outfit"): selected_outfit = str(cfg.get_value("loadout", "outfit"))
+		if cfg.has_section_key("loadout", "headgear"): selected_headgear = str(cfg.get_value("loadout", "headgear"))
+		if cfg.has_section_key("loadout", "backpack"): selected_backpack = str(cfg.get_value("loadout", "backpack"))
+		if cfg.has_section_key("loadout", "gun_skin"): selected_gun_skin = str(cfg.get_value("loadout", "gun_skin"))
 		for k in settings.keys():
 			if cfg.has_section_key("settings", k):
 				settings[k] = cfg.get_value("settings", k)
@@ -78,6 +86,11 @@ static func save_settings() -> void:
 	cfg.set_value("loadout", "weapon", selected_weapon)
 	cfg.set_value("loadout", "katana", selected_katana)
 	cfg.set_value("loadout", "bomb", selected_bomb)
+	cfg.set_value("loadout", "gloowall", selected_gloowall)
+	cfg.set_value("loadout", "outfit", selected_outfit)
+	cfg.set_value("loadout", "headgear", selected_headgear)
+	cfg.set_value("loadout", "backpack", selected_backpack)
+	cfg.set_value("loadout", "gun_skin", selected_gun_skin)
 	cfg.set_value("loadout", "gloowall", selected_gloowall)
 	for k in settings.keys():
 		cfg.set_value("settings", k, settings[k])

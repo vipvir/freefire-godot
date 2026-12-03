@@ -27,6 +27,12 @@ var _current_vault_idx: int = 0
 
 var _current_char: String = "jorina"
 var _current_weapon: String = "jharu"
+var _current_outfit: String = "out_default"
+var _current_headgear: String = "head_none"
+var _current_backpack: String = "pack_olive"
+var _current_gun_skin: String = "skin_default"
+var _inspect_gun_mode: bool = false
+var _showcase_gun: Node3D = null
 var _target_yaw: float = 0.20
 var _current_yaw: float = 0.20
 var _is_closeup: bool = false
@@ -38,6 +44,10 @@ func _ready() -> void:
 	GameState.apply_graphics_and_audio(get_viewport())
 	_current_char = GameState.selected_char
 	_current_weapon = GameState.selected_weapon
+	_current_outfit = GameState.selected_outfit
+	_current_headgear = GameState.selected_headgear
+	_current_backpack = GameState.selected_backpack
+	_current_gun_skin = GameState.selected_gun_skin
 
 	_stage = LobbyStage.new()
 	add_child(_stage)
@@ -66,8 +76,14 @@ func _process(delta: float) -> void:
 	_current_yaw = lerp_angle(_current_yaw, _target_yaw, minf(1.0, delta * 12.0))
 	if _hero_pivot != null:
 		_hero_pivot.rotation.y = _current_yaw
+		_hero_pivot.visible = not _inspect_gun_mode
 
-	if _skeleton != null and is_instance_valid(_skeleton):
+	if _showcase_gun != null:
+		_showcase_gun.visible = _inspect_gun_mode
+		if _inspect_gun_mode:
+			_showcase_gun.rotation.y = _current_yaw + _time * 0.45
+
+	if not _inspect_gun_mode and _skeleton != null and is_instance_valid(_skeleton):
 		HumanoidPoser.pose_lobby_hero(_skeleton, _bones, _hero_pivot, _gun_socket, _current_weapon, _time)
 
 	_update_camera(delta)
@@ -77,9 +93,17 @@ func _update_camera(delta: float) -> void:
 	if _camera == null:
 		return
 	var cine := Vector3(sin(_time * 0.55) * 0.028, cos(_time * 0.72) * 0.014, 0.0)
-	var desired_pos: Vector3 = (Vector3(0.0, 1.32, 2.05) if _is_closeup else Vector3(0.0, 1.15, 3.25)) + cine
-	var look_at_pt: Vector3 = Vector3(0.0, 1.28, 0.0) if _is_closeup else Vector3(0.0, 0.96, 0.0)
-	var desired_fov: float = 36.0 if _is_closeup else 42.0
+	var desired_pos: Vector3
+	var look_at_pt: Vector3
+	var desired_fov: float
+	if _inspect_gun_mode:
+		desired_pos = Vector3(0.24, 1.18, 1.25) + cine * 0.4
+		look_at_pt = Vector3(0.08, 1.08, 0.0)
+		desired_fov = 34.0
+	else:
+		desired_pos = (Vector3(0.0, 1.32, 2.05) if _is_closeup else Vector3(0.0, 1.15, 3.25)) + cine
+		look_at_pt = Vector3(0.0, 1.28, 0.0) if _is_closeup else Vector3(0.0, 0.96, 0.0)
+		desired_fov = 36.0 if _is_closeup else 42.0
 	_camera.global_position = _camera.global_position.lerp(desired_pos, minf(1.0, delta * 8.0))
 	_camera.look_at(look_at_pt, Vector3.UP)
 	_camera.fov = lerpf(_camera.fov, desired_fov, minf(1.0, delta * 8.0))
@@ -102,7 +126,42 @@ func _connect_ui() -> void:
 	)
 	_ui.vault_style_selected.connect(func(idx: int) -> void:
 		_apply_vault_style(idx)
-		_ui.show_toast("Updated Jorina Outfit Style")
+		_ui.show_toast("Updated Hero Outfit Style")
+	)
+	_ui.outfit_selected.connect(func(out_id: String) -> void:
+		_current_outfit = out_id
+		GameState.selected_outfit = out_id
+		GameState.save_settings()
+		if _model_root != null:
+			HumanoidPoser.apply_outfit_to_model(_model_root, out_id)
+		_ui.show_toast("Outfit: %s" % str(ArmoryDB.get_outfit(out_id)["name"]))
+	)
+	_ui.headgear_selected.connect(func(head_id: String) -> void:
+		_current_headgear = head_id
+		GameState.selected_headgear = head_id
+		GameState.save_settings()
+		if _skeleton != null:
+			HumanoidPoser.attach_cosmetic_gear(_skeleton, _bones, _hero_pivot, _current_headgear, _current_backpack)
+		_ui.show_toast("Headgear: %s" % str(ArmoryDB.get_headgear(head_id)["name"]))
+	)
+	_ui.backpack_selected.connect(func(pack_id: String) -> void:
+		_current_backpack = pack_id
+		GameState.selected_backpack = pack_id
+		GameState.save_settings()
+		if _skeleton != null:
+			HumanoidPoser.attach_cosmetic_gear(_skeleton, _bones, _hero_pivot, _current_headgear, _current_backpack)
+		_ui.show_toast("Backpack: %s" % str(ArmoryDB.get_backpack(pack_id)["name"]))
+	)
+	_ui.gun_skin_selected.connect(func(skin_id: String) -> void:
+		_current_gun_skin = skin_id
+		GameState.selected_gun_skin = skin_id
+		GameState.save_settings()
+		_equip_weapon(_current_weapon)
+		_ui.show_toast("Gun Skin: %s" % str(ArmoryDB.get_gun_skin(skin_id)["name"]))
+	)
+	_ui.gun_inspect_toggled.connect(func(en: bool) -> void:
+		_inspect_gun_mode = en
+		_rebuild_showcase_gun()
 	)
 	_ui.mode_selected.connect(func(mode_id: String) -> void:
 		_ui.show_toast("Mode Ready: %s" % mode_id.to_upper())
@@ -116,7 +175,12 @@ func _connect_ui() -> void:
 	_ui.start_pressed.connect(func() -> void:
 		GameState.selected_char = _current_char
 		GameState.selected_weapon = _current_weapon
+		GameState.selected_outfit = _current_outfit
+		GameState.selected_headgear = _current_headgear
+		GameState.selected_backpack = _current_backpack
+		GameState.selected_gun_skin = _current_gun_skin
 		GameState.vault_style_idx = _current_vault_idx
+		GameState.save_settings()
 		get_tree().change_scene_to_file("res://scenes/keraniganj_match.tscn")
 	)
 	_ui.settings_applied.connect(func() -> void:
@@ -147,8 +211,8 @@ func _load_character(char_id: String) -> void:
 	_bones = HumanoidPoser.cache_bones(_skeleton)
 
 	_enhance_hero_materials(_model_root, char_id == "jorina")
-	if char_id == "jorina" and _current_vault_idx > 0:
-		_apply_vault_style(_current_vault_idx)
+	HumanoidPoser.apply_outfit_to_model(_model_root, _current_outfit)
+	HumanoidPoser.attach_cosmetic_gear(_skeleton, _bones, _hero_pivot, _current_headgear, _current_backpack)
 
 	_gun_socket = Node3D.new()
 	_gun_socket.name = "LobbyGunSocket"
@@ -164,11 +228,29 @@ func _equip_weapon(weapon_id: String) -> void:
 	if _gun_node != null and is_instance_valid(_gun_node):
 		_gun_node.queue_free()
 		_gun_node = null
-	if _gun_socket == null or not is_instance_valid(_gun_socket):
+	if _gun_socket != null and is_instance_valid(_gun_socket):
+		_gun_node = HumanoidPoser.build_normalized_gun(weapon_id, _current_gun_skin)
+		_enhance_hero_materials(_gun_node, false)
+		_gun_socket.add_child(_gun_node)
+	if _inspect_gun_mode:
+		_rebuild_showcase_gun()
+
+
+func _rebuild_showcase_gun() -> void:
+	if _showcase_gun != null and is_instance_valid(_showcase_gun):
+		_showcase_gun.queue_free()
+		_showcase_gun = null
+	if not _inspect_gun_mode:
 		return
-	_gun_node = HumanoidPoser.build_normalized_gun(weapon_id)
-	_enhance_hero_materials(_gun_node, false)
-	_gun_socket.add_child(_gun_node)
+	var wrap := Node3D.new()
+	wrap.position = Vector3(0.08, 1.08, 0.0)
+	add_child(wrap)
+	var gun := HumanoidPoser.build_normalized_gun(_current_weapon, _current_gun_skin)
+	gun.scale = Vector3.ONE * 1.45
+	gun.rotation.y = PI * 0.5
+	_enhance_hero_materials(gun, false)
+	wrap.add_child(gun)
+	_showcase_gun = wrap
 
 
 func _enhance_hero_materials(node: Node, bind_jorina: bool) -> void:

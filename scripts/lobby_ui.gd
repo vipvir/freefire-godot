@@ -4,6 +4,11 @@ extends CanvasLayer
 signal character_selected(char_id: String)
 signal weapon_selected(weapon_id: String)
 signal vault_style_selected(style_idx: int)
+signal outfit_selected(outfit_id: String)
+signal headgear_selected(head_id: String)
+signal backpack_selected(pack_id: String)
+signal gun_skin_selected(skin_id: String)
+signal gun_inspect_toggled(enabled: bool)
 signal mode_selected(mode_id: String)
 signal zoom_toggled()
 signal start_pressed()
@@ -56,8 +61,10 @@ var _active_drawer: String = ""
 
 var _current_char: String = "jorina"
 var _current_weapon: String = "jharu"
-var _current_weapon_cat: String = "PISTOL"
+var _current_weapon_cat: String = "AR"
 var _current_vault: int = 0
+var _current_vault_tab: String = "dress"
+var _inspect_gun_view: bool = false
 var _current_mode: String = "br_keraniganj"
 
 var _drag_touch_id: int = -1
@@ -69,10 +76,23 @@ var _settings_overlay: SettingsOverlay = null
 func _ready() -> void:
 	layer = 5
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	GameState.ensure_loaded()
+	_current_char = GameState.selected_char
+	_current_weapon = GameState.selected_weapon
 	_build_ui()
+	_profile_name_lbl.text = _find_char_name(_current_char)
+	if _avatar_lbl != null:
+		_avatar_lbl.text = _profile_name_lbl.text.substr(0, 1)
 	_settings_overlay = SettingsOverlay.new()
 	_settings_overlay.settings_changed.connect(func() -> void: settings_applied.emit())
 	add_child(_settings_overlay)
+
+
+func _find_char_name(c_id: String) -> String:
+	for ch in CHARACTERS:
+		if str(ch["id"]) == c_id:
+			return str(ch["name"])
+	return "JORINA"
 
 
 func _process(delta: float) -> void:
@@ -132,11 +152,17 @@ func _open_drawer(kind: String) -> void:
 	if _active_drawer == kind and _drawer_panel.visible:
 		_drawer_panel.visible = false
 		_active_drawer = ""
+		if _inspect_gun_view:
+			_inspect_gun_view = false
+			gun_inspect_toggled.emit(false)
 		return
 
 	_active_drawer = kind
 	_drawer_panel.visible = not kind.is_empty()
 	if not _drawer_panel.visible:
+		if _inspect_gun_view:
+			_inspect_gun_view = false
+			gun_inspect_toggled.emit(false)
 		return
 
 	for c in _drawer_body.get_children():
@@ -144,55 +170,35 @@ func _open_drawer(kind: String) -> void:
 
 	match kind:
 		"character":
-			_drawer_title.text = "CHARACTER ROSTER"
+			_drawer_title.text = "CHARACTER INVENTORY · SELECT HERO"
 			for ch in CHARACTERS:
 				var c_id: String = str(ch["id"])
 				var is_sel: bool = c_id == _current_char
 				var card := _make_item_btn(
-					("%s  [EQUIPPED]" if is_sel else "%s") % str(ch["name"]),
-					"%s\n%s" % [str(ch["tag"]), str(ch["skill"])],
-					Color(0.95, 0.65, 0.10, 0.25) if is_sel else Color(0.10, 0.16, 0.26, 0.88),
-					Color(1.0, 0.78, 0.18) if is_sel else Color(0.32, 0.44, 0.62),
-					102
+					("[%s]  %s  ★ EQUIPPED" if is_sel else "[%s]  %s") % [str(ch["name"]).substr(0, 1), str(ch["name"])],
+					"%s  |  %s" % [str(ch["tag"]), str(ch["skill"])],
+					Color(0.95, 0.65, 0.10, 0.28) if is_sel else Color(0.08, 0.13, 0.22, 0.90),
+					Color(1.0, 0.78, 0.18) if is_sel else Color(0.28, 0.42, 0.60),
+					96
 				)
 				card.pressed.connect(func() -> void:
 					_current_char = c_id
 					_profile_name_lbl.text = str(ch["name"])
 					if _avatar_lbl != null:
 						_avatar_lbl.text = str(ch["name"]).substr(0, 1)
+					GameState.selected_char = c_id
+					GameState.save_settings()
 					character_selected.emit(c_id)
 					_open_drawer("")
 					_open_drawer("character")
 				)
 				_drawer_body.add_child(card)
 		"weapon":
-			_drawer_title.text = "ARMORY · 30 GUNS · KATANA · WALLS"
+			_drawer_title.text = "GUN SCREEN · ARMORY & SKINS"
 			_build_armory_section()
 		"vault":
-			_drawer_title.text = "VAULT · JORINA STYLE"
-			for idx in VAULT_STYLES.size():
-				var st: Dictionary = VAULT_STYLES[idx]
-				var is_sel: bool = idx == _current_vault
-				var card := _make_item_btn(
-					("%s  [EQUIPPED]" if is_sel else "%s") % str(st["name"]),
-					"Tactical Dupatta & Trim Style",
-					Color(0.85, 0.22, 0.38, 0.28) if is_sel else Color(0.10, 0.16, 0.26, 0.88),
-					Color(1.0, 0.72, 0.24) if is_sel else Color(0.32, 0.44, 0.62),
-					78
-				)
-				card.pressed.connect(func() -> void:
-					_current_vault = idx
-					if _current_char != "jorina":
-						_current_char = "jorina"
-						_profile_name_lbl.text = "JORINA"
-						if _avatar_lbl != null:
-							_avatar_lbl.text = "J"
-						character_selected.emit("jorina")
-					vault_style_selected.emit(idx)
-					_open_drawer("")
-					_open_drawer("vault")
-				)
-				_drawer_body.add_child(card)
+			_drawer_title.text = "VAULT · DRESS, HELMET & BACKPACK"
+			_build_vault_section()
 		"mode":
 			_drawer_title.text = "SELECT MAP / MODE"
 			for md in MODES:
@@ -339,10 +345,10 @@ func _build_ui() -> void:
 		)
 		left_rail.add_child(btn)
 
-	# 4. Slide-Out Drawer (Wide 480px so NO text ever clips)
+	# 4. Slide-Out Free Fire Inventory Drawer (Wide 540px obsidian+gold)
 	_drawer_panel = Panel.new()
-	_drawer_panel.position = Vector2(276, 126)
-	_drawer_panel.size = Vector2(480, 560)
+	_drawer_panel.position = Vector2(268, 118)
+	_drawer_panel.size = Vector2(540, 574)
 	_drawer_panel.visible = false
 	var d_sb := StyleBoxFlat.new()
 	d_sb.bg_color = Color(0.05, 0.08, 0.14, 0.94)
@@ -495,7 +501,140 @@ func _build_ui() -> void:
 	root.add_child(_toast_lbl)
 
 
+func _build_vault_section() -> void:
+	var sub_tabs := HBoxContainer.new()
+	sub_tabs.add_theme_constant_override("separation", 8)
+	_drawer_body.add_child(sub_tabs)
+	for tb in [["dress", "DRESS / OUTFITS"], ["head", "HELMET / HAT"], ["pack", "BACKPACKS"]]:
+		var tid: String = tb[0]
+		var active: bool = (_current_vault_tab == tid)
+		var b := Button.new()
+		b.text = tb[1]
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.custom_minimum_size = Vector2(0, 38)
+		b.add_theme_font_size_override("font_size", 12)
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = Color(0.98, 0.70, 0.14) if active else Color(0.11, 0.17, 0.27)
+		sb.set_corner_radius_all(6)
+		b.add_theme_stylebox_override("normal", sb)
+		b.add_theme_stylebox_override("hover", sb)
+		b.add_theme_color_override("font_color", Color(0.06, 0.08, 0.12) if active else Color.WHITE)
+		b.pressed.connect(func() -> void:
+			_current_vault_tab = tid
+			_open_drawer("")
+			_open_drawer("vault")
+		)
+		sub_tabs.add_child(b)
+
+	if _current_vault_tab == "dress":
+		for o_spec in ArmoryDB.OUTFITS:
+			var oid: String = str(o_spec["id"])
+			var is_sel: bool = (GameState.selected_outfit == oid)
+			var pcol: Color = o_spec["pri"] as Color
+			var card := _make_item_btn(
+				("%s  [EQUIPPED]" if is_sel else "%s") % str(o_spec["name"]),
+				str(o_spec["desc"]),
+				Color(pcol.r * 0.42, pcol.g * 0.42, pcol.b * 0.42, 0.85) if is_sel else Color(0.09, 0.14, 0.22, 0.90),
+				Color(1.0, 0.78, 0.20) if is_sel else pcol.lightened(0.25),
+				80
+			)
+			card.pressed.connect(func() -> void:
+				outfit_selected.emit(oid)
+				_open_drawer("")
+				_open_drawer("vault")
+			)
+			_drawer_body.add_child(card)
+	elif _current_vault_tab == "head":
+		for h_spec in ArmoryDB.HEADGEAR:
+			var hid: String = str(h_spec["id"])
+			var is_sel: bool = (GameState.selected_headgear == hid)
+			var card := _make_item_btn(
+				("%s  [EQUIPPED]" if is_sel else "%s") % str(h_spec["name"]),
+				str(h_spec["desc"]),
+				Color(0.95, 0.65, 0.12, 0.26) if is_sel else Color(0.09, 0.14, 0.22, 0.90),
+				Color(1.0, 0.78, 0.20) if is_sel else Color(0.32, 0.44, 0.62),
+				78
+			)
+			card.pressed.connect(func() -> void:
+				headgear_selected.emit(hid)
+				_open_drawer("")
+				_open_drawer("vault")
+			)
+			_drawer_body.add_child(card)
+	else:
+		for p_spec in ArmoryDB.BACKPACKS:
+			var pid: String = str(p_spec["id"])
+			var is_sel: bool = (GameState.selected_backpack == pid)
+			var card := _make_item_btn(
+				("%s  [EQUIPPED]" if is_sel else "%s") % str(p_spec["name"]),
+				str(p_spec["desc"]),
+				Color(0.20, 0.62, 0.88, 0.28) if is_sel else Color(0.09, 0.14, 0.22, 0.90),
+				Color(0.32, 0.88, 1.0) if is_sel else Color(0.32, 0.44, 0.62),
+				78
+			)
+			card.pressed.connect(func() -> void:
+				backpack_selected.emit(pid)
+				_open_drawer("")
+				_open_drawer("vault")
+			)
+			_drawer_body.add_child(card)
+
+
 func _build_armory_section() -> void:
+	# Free Fire Gun Screen Showcase Controls + Gun Skins Bar
+	var top_bar := HBoxContainer.new()
+	top_bar.add_theme_constant_override("separation", 8)
+	_drawer_body.add_child(top_bar)
+
+	var insp_btn := Button.new()
+	insp_btn.text = "GUN 3D VIEW: ON" if _inspect_gun_view else "INSPECT GUN IN 3D"
+	insp_btn.custom_minimum_size = Vector2(170, 34)
+	insp_btn.add_theme_font_size_override("font_size", 11)
+	var isb := StyleBoxFlat.new()
+	isb.bg_color = Color(0.22, 0.78, 0.98) if _inspect_gun_view else Color(0.14, 0.22, 0.34)
+	isb.set_corner_radius_all(6)
+	insp_btn.add_theme_stylebox_override("normal", isb)
+	insp_btn.add_theme_stylebox_override("hover", isb)
+	insp_btn.add_theme_color_override("font_color", Color(0.05, 0.08, 0.12) if _inspect_gun_view else Color.WHITE)
+	insp_btn.pressed.connect(func() -> void:
+		_inspect_gun_view = not _inspect_gun_view
+		gun_inspect_toggled.emit(_inspect_gun_view)
+		_open_drawer("")
+		_open_drawer("weapon")
+	)
+	top_bar.add_child(insp_btn)
+	var sk_lbl := _lbl("SKINS:", 12, Color(1.0, 0.82, 0.28))
+	sk_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	top_bar.add_child(sk_lbl)
+
+	var skin_grid := GridContainer.new()
+	skin_grid.columns = 3
+	skin_grid.add_theme_constant_override("h_separation", 6)
+	skin_grid.add_theme_constant_override("v_separation", 6)
+	_drawer_body.add_child(skin_grid)
+	for gsk in ArmoryDB.GUN_SKINS:
+		var sid: String = str(gsk["id"])
+		var s_act: bool = (GameState.selected_gun_skin == sid)
+		var sb_s := Button.new()
+		sb_s.text = str(gsk["name"])
+		sb_s.custom_minimum_size = Vector2(158, 30)
+		sb_s.add_theme_font_size_override("font_size", 11)
+		var sbox := StyleBoxFlat.new()
+		var sc: Color = gsk["col"] as Color
+		sbox.bg_color = sc.darkened(0.35) if s_act else Color(0.10, 0.15, 0.24)
+		sbox.border_color = Color(1.0, 0.82, 0.24) if s_act else sc
+		sbox.set_border_width_all(2 if s_act else 1)
+		sbox.set_corner_radius_all(5)
+		sb_s.add_theme_stylebox_override("normal", sbox)
+		sb_s.add_theme_stylebox_override("hover", sbox)
+		sb_s.add_theme_color_override("font_color", Color.WHITE)
+		sb_s.pressed.connect(func() -> void:
+			gun_skin_selected.emit(sid)
+			_open_drawer("")
+			_open_drawer("weapon")
+		)
+		skin_grid.add_child(sb_s)
+
 	var cat_grid := GridContainer.new()
 	cat_grid.columns = 4
 	cat_grid.add_theme_constant_override("h_separation", 6)
@@ -503,7 +642,7 @@ func _build_armory_section() -> void:
 	_drawer_body.add_child(cat_grid)
 
 	var short_tabs := [
-		["PISTOL", "PISTOLS"], ["AR", "AR"], ["SMG", "SMG"], ["SHOTGUN", "SHOTGUN"],
+		["PISTOL", "PISTOLS"], ["AR", "AR RIFLES"], ["SMG", "SMG"], ["SHOTGUN", "SHOTGUN"],
 		["SNIPER", "SNIPER/LMG"], ["KATANA", "KATANA/MELEE"], ["BOMB", "BOMBS"], ["GLOOWALL", "GLOO WALL"],
 	]
 	for tb in short_tabs:
@@ -512,7 +651,7 @@ func _build_armory_section() -> void:
 		var active: bool = (_current_weapon_cat == cid)
 		var cb := Button.new()
 		cb.text = clbl
-		cb.custom_minimum_size = Vector2(104, 34)
+		cb.custom_minimum_size = Vector2(118, 34)
 		cb.add_theme_font_size_override("font_size", 11)
 		var csb := StyleBoxFlat.new()
 		csb.bg_color = Color(1.0, 0.68, 0.14) if active else Color(0.11, 0.17, 0.27)

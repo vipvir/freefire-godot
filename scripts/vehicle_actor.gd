@@ -4,11 +4,11 @@ extends CharacterBody3D
 signal destroyed(vehicle: VehicleActor, killer: FighterActor, blast_pos: Vector3)
 
 const SPECS := {
-	"car":   {"name": "SPORTS SEDAN", "glb": "res://assets/models/vehicles/sedan.glb", "hp": 320.0, "spd": 20.5, "acc": 13.0, "turn": 2.40, "len": 4.35, "size": Vector3(1.85, 1.38, 4.20)},
-	"bike":  {"name": "SPORT BIKE",   "glb": "res://assets/models/vehicles/bike.glb",  "hp": 190.0, "spd": 24.5, "acc": 16.0, "turn": 3.10, "len": 2.25, "size": Vector3(0.86, 1.15, 2.20)},
-	"van":   {"name": "HIACE VAN",    "glb": "res://assets/models/vehicles/van.glb",   "hp": 420.0, "spd": 17.5, "acc": 10.5, "turn": 2.05, "len": 4.20, "size": Vector3(1.95, 1.65, 4.10)},
-	"cng":   {"name": "DESI CNG",     "glb": "res://assets/models/world/tuktuk.glb",   "hp": 240.0, "spd": 16.8, "acc": 11.8, "turn": 2.85, "len": 2.85, "size": Vector3(1.44, 1.65, 2.80)},
-	"truck": {"name": "CARGO TRUCK",  "glb": "res://assets/models/vehicles/truck.glb", "hp": 580.0, "spd": 14.5, "acc": 8.0,  "turn": 1.60, "len": 6.20, "size": Vector3(2.35, 2.55, 6.00)},
+	"car":   {"name": "SPORTS SEDAN", "glb": "res://assets/models/vehicles/sedan.glb", "hp": 320.0, "spd": 20.5, "acc": 13.0, "turn": 2.40, "len": 4.35, "size": Vector3(1.85, 1.38, 4.20), "rot_y": 0.0},
+	"bike":  {"name": "SPORT BIKE",   "glb": "res://assets/models/vehicles/bike.glb",  "hp": 190.0, "spd": 24.5, "acc": 16.0, "turn": 3.10, "len": 2.25, "size": Vector3(0.86, 1.15, 2.20), "rot_y": 0.0},
+	"van":   {"name": "HIACE VAN",    "glb": "res://assets/models/vehicles/van.glb",   "hp": 420.0, "spd": 17.5, "acc": 10.5, "turn": 2.05, "len": 4.20, "size": Vector3(1.95, 1.65, 4.10), "rot_y": 0.0},
+	"cng":   {"name": "DESI CNG",     "glb": "res://assets/models/world/tuktuk.glb",   "hp": 240.0, "spd": 16.8, "acc": 11.8, "turn": 2.85, "len": 2.85, "size": Vector3(1.44, 1.65, 2.80), "rot_y": PI},
+	"truck": {"name": "CARGO TRUCK",  "glb": "res://assets/models/vehicles/truck.glb", "hp": 580.0, "spd": 14.5, "acc": 8.0,  "turn": 1.60, "len": 6.20, "size": Vector3(2.35, 2.55, 6.00), "rot_y": 0.0},
 }
 
 static var _glb_cache: Dictionary = {}
@@ -103,8 +103,9 @@ func _load_vehicle_glb(sp: Dictionary) -> bool:
 	var res0: Dictionary = HumanoidPoser.compute_aabb(inst, Transform3D.IDENTITY)
 	if bool(res0.get("ok", false)):
 		var b0: AABB = res0["box"] as AABB
+		inst.rotation.y = float(sp.get("rot_y", 0.0))
 		if b0.size.x > b0.size.z * 1.12:
-			inst.rotation.y = PI * 0.5
+			inst.rotation.y += PI * 0.5
 		var res1: Dictionary = HumanoidPoser.compute_aabb(inst, Transform3D.IDENTITY)
 		if bool(res1.get("ok", false)):
 			var box: AABB = res1["box"] as AABB

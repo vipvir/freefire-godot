@@ -72,15 +72,15 @@ static func get_terrain_height(x: float, z: float) -> float:
 	h += 12.0 * exp(-p.distance_squared_to(Vector2(280.0, -20.0)) / 2800.0)
 	h += 13.0 * exp(-p.distance_squared_to(Vector2(-290.0, -10.0)) / 2800.0)
 
-	# Winding Buriganga River Channel across South-Mid Island
+	# Winding Buriganga River Channel across South-Mid Island (deep swim basin)
 	var rz: float = river_center_z(x)
 	var rd: float = absf(z - rz)
-	if rd < 26.0:
-		var rf: float = clampf(rd / 26.0, 0.0, 1.0)
+	if rd < 32.0:
+		var rf: float = clampf(rd / 32.0, 0.0, 1.0)
 		var smr: float = rf * rf * (3.0 - 2.0 * rf)
-		h = lerpf(-1.25, h, smr)
+		h = lerpf(-2.15, h, smr)
 
-	# Ainta Lake Sunken Basin
+	# Ainta Lake Sunken Basin (deep swim lake)
 	var lake_c := AINTA_LAKE_RECT.get_center()
 	var lnx: float = (x - lake_c.x) / (AINTA_LAKE_RECT.size.x * 0.55)
 	var lnz: float = (z - lake_c.y) / (AINTA_LAKE_RECT.size.y * 0.55)
@@ -88,7 +88,7 @@ static func get_terrain_height(x: float, z: float) -> float:
 	if lr < 1.35:
 		var lf: float = clampf((lr - 0.65) / 0.70, 0.0, 1.0)
 		var sml: float = lf * lf * (3.0 - 2.0 * lf)
-		h = lerpf(-1.25, h, sml)
+		h = lerpf(-2.05, h, sml)
 
 	# Graded Flat Plateaus at 4 Built POIs (Arakul sits atop an 8.5m hill!)
 	h = _blend_plateau(h, p, Vector2(-210.0, -195.0), 8.5, 36.0, 74.0)
@@ -356,31 +356,59 @@ func _terrain_vertex_color(p: Vector3) -> Color:
 
 
 func _build_river_bridges() -> void:
-	# Crossable Concrete & Steel Bridges over Winding Buriganga River!
-	var deck_mat := _mat(Color(0.32, 0.34, 0.38), 0.75, 0.15)
-	var rail_mat := _mat(Color(0.82, 0.56, 0.16), 0.45, 0.55)
-	for bx in [-125.0, -20.0, 168.0]:
+	# 5 Road-Aligned Steel & Concrete Arch Bridges across Buriganga River + Ainta Lake Foot/Bike Bridge!
+	var deck_mat := _mat(Color(0.30, 0.32, 0.36), 0.75, 0.15)
+	var rail_mat := _mat(Color(0.86, 0.58, 0.16), 0.42, 0.58)
+	var pillar_mat := _mat(Color(0.42, 0.42, 0.44), 0.85, 0.10)
+	var wood_mat := _mat(Color(0.46, 0.30, 0.16), 0.84, 0.04)
+
+	for bx in [-225.0, -125.0, -20.0, 85.0, 168.0]:
 		var bz: float = river_center_z(bx)
-		var deck_y: float = 1.65
-		_make_static_box(Vector3(bx, deck_y, bz), Vector3(13.0, 0.42, 46.0), deck_mat)
-		_make_static_box(Vector3(bx - 6.1, deck_y + 0.7, bz), Vector3(0.45, 1.1, 46.0), rail_mat)
-		_make_static_box(Vector3(bx + 6.1, deck_y + 0.7, bz), Vector3(0.45, 1.1, 46.0), rail_mat)
-		# Gentle Ramps onto bridge ends
-		var south_h: float = maxf(0.2, get_terrain_height(bx, bz + 25.0))
-		var north_h: float = maxf(0.2, get_terrain_height(bx, bz - 25.0))
+		var deck_y: float = 2.05
+		_make_static_box(Vector3(bx, deck_y, bz), Vector3(13.5, 0.45, 54.0), deck_mat)
+		_make_static_box(Vector3(bx - 6.3, deck_y + 0.85, bz), Vector3(0.45, 1.3, 54.0), rail_mat)
+		_make_static_box(Vector3(bx + 6.3, deck_y + 0.85, bz), Vector3(0.45, 1.3, 54.0), rail_mat)
+		# Overhead steel arch portals & water piers visible from afar
+		for pz in [-18.0, 0.0, 18.0]:
+			_make_static_box(Vector3(bx - 6.0, deck_y * 0.5 - 1.2, bz + pz), Vector3(1.1, deck_y + 2.4, 1.4), pillar_mat)
+			_make_static_box(Vector3(bx + 6.0, deck_y * 0.5 - 1.2, bz + pz), Vector3(1.1, deck_y + 2.4, 1.4), pillar_mat)
+			_make_static_box(Vector3(bx - 6.2, deck_y + 2.4, bz + pz), Vector3(0.5, 4.4, 0.6), rail_mat)
+			_make_static_box(Vector3(bx + 6.2, deck_y + 2.4, bz + pz), Vector3(0.5, 4.4, 0.6), rail_mat)
+			_make_static_box(Vector3(bx, deck_y + 4.5, bz + pz), Vector3(12.8, 0.55, 0.6), rail_mat)
+
+		# Smooth 12m long entry & exit ramps connecting deck cleanly to river banks
+		var south_h: float = maxf(-0.1, get_terrain_height(bx, bz + 33.0))
+		var north_h: float = maxf(-0.1, get_terrain_height(bx, bz - 33.0))
 		var r_s := StaticBody3D.new()
-		r_s.position = Vector3(bx, (deck_y + south_h) * 0.5, bz + 25.0)
-		r_s.rotation.x = atan2(deck_y - south_h, 6.0)
-		var cs_s := CollisionShape3D.new(); var bs_s := BoxShape3D.new(); bs_s.size = Vector3(13.0, 0.4, 8.0); cs_s.shape = bs_s; r_s.add_child(cs_s)
-		var mi_s := MeshInstance3D.new(); var bm_s := BoxMesh.new(); bm_s.size = Vector3(13.0, 0.4, 8.0); mi_s.mesh = bm_s; mi_s.material_override = deck_mat; r_s.add_child(mi_s)
+		r_s.position = Vector3(bx, (deck_y + south_h) * 0.5, bz + 30.0)
+		r_s.rotation.x = atan2(deck_y - south_h, 12.0)
+		var cs_s := CollisionShape3D.new(); var bs_s := BoxShape3D.new(); bs_s.size = Vector3(13.5, 0.45, 13.0); cs_s.shape = bs_s; r_s.add_child(cs_s)
+		var mi_s := MeshInstance3D.new(); var bm_s := BoxMesh.new(); bm_s.size = Vector3(13.5, 0.45, 13.0); mi_s.mesh = bm_s; mi_s.material_override = deck_mat; r_s.add_child(mi_s)
 		add_child(r_s)
 
 		var r_n := StaticBody3D.new()
-		r_n.position = Vector3(bx, (deck_y + north_h) * 0.5, bz - 25.0)
-		r_n.rotation.x = -atan2(deck_y - north_h, 6.0)
-		var cs_n := CollisionShape3D.new(); var bs_n := BoxShape3D.new(); bs_n.size = Vector3(13.0, 0.4, 8.0); cs_n.shape = bs_n; r_n.add_child(cs_n)
-		var mi_n := MeshInstance3D.new(); var bm_n := BoxMesh.new(); bm_n.size = Vector3(13.0, 0.4, 8.0); mi_n.mesh = bm_n; mi_n.material_override = deck_mat; r_n.add_child(mi_n)
+		r_n.position = Vector3(bx, (deck_y + north_h) * 0.5, bz - 30.0)
+		r_n.rotation.x = -atan2(deck_y - north_h, 12.0)
+		var cs_n := CollisionShape3D.new(); var bs_n := BoxShape3D.new(); bs_n.size = Vector3(13.5, 0.45, 13.0); cs_n.shape = bs_n; r_n.add_child(cs_n)
+		var mi_n := MeshInstance3D.new(); var bm_n := BoxMesh.new(); bm_n.size = Vector3(13.5, 0.45, 13.0); mi_n.mesh = bm_n; mi_n.material_override = deck_mat; r_n.add_child(mi_n)
 		add_child(r_n)
+
+	# Crossable Timber Foot & Bike Bridge spanning Ainta Lake (North-South at x = 180)
+	var lb_y: float = 1.15
+	_make_static_box(Vector3(180.0, lb_y, 174.0), Vector3(6.8, 0.34, 114.0), wood_mat)
+	_make_static_box(Vector3(176.8, lb_y + 0.65, 174.0), Vector3(0.28, 1.0, 114.0), rail_mat)
+	_make_static_box(Vector3(183.2, lb_y + 0.65, 174.0), Vector3(0.28, 1.0, 114.0), rail_mat)
+	for lz in [-38.0, 0.0, 38.0]:
+		_make_static_box(Vector3(177.2, lb_y * 0.5 - 1.0, 174.0 + lz), Vector3(0.7, lb_y + 2.2, 0.7), pillar_mat)
+		_make_static_box(Vector3(182.8, lb_y * 0.5 - 1.0, 174.0 + lz), Vector3(0.7, lb_y + 2.2, 0.7), pillar_mat)
+	var ls_h: float = maxf(0.1, get_terrain_height(180.0, 236.0))
+	var ln_h: float = maxf(0.1, get_terrain_height(180.0, 112.0))
+	var lr_s := StaticBody3D.new(); lr_s.position = Vector3(180.0, (lb_y + ls_h) * 0.5, 233.5); lr_s.rotation.x = atan2(lb_y - ls_h, 8.0)
+	var lcs := CollisionShape3D.new(); var lbs := BoxShape3D.new(); lbs.size = Vector3(6.8, 0.34, 9.0); lcs.shape = lbs; lr_s.add_child(lcs)
+	var lms := MeshInstance3D.new(); var lbm := BoxMesh.new(); lbm.size = Vector3(6.8, 0.34, 9.0); lms.mesh = lbm; lms.material_override = wood_mat; lr_s.add_child(lms); add_child(lr_s)
+	var lr_n := StaticBody3D.new(); lr_n.position = Vector3(180.0, (lb_y + ln_h) * 0.5, 114.5); lr_n.rotation.x = -atan2(lb_y - ln_h, 8.0)
+	var lcn := CollisionShape3D.new(); var lbn := BoxShape3D.new(); lbn.size = Vector3(6.8, 0.34, 9.0); lcn.shape = lbn; lr_n.add_child(lcn)
+	var lmn := MeshInstance3D.new(); var lbnm := BoxMesh.new(); lbnm.size = Vector3(6.8, 0.34, 9.0); lmn.mesh = lbnm; lmn.material_override = wood_mat; lr_n.add_child(lmn); add_child(lr_n)
 
 
 func _build_roads_network() -> void:
@@ -403,7 +431,7 @@ func _build_roads_network() -> void:
 			var p1: Vector2 = a.lerp(b, f1)
 			var mid: Vector2 = (p0 + p1) * 0.5
 			# Skip road chunk directly over deep river water (bridges handle crossings!)
-			if absf(mid.y - river_center_z(mid.x)) < 19.0:
+			if absf(mid.y - river_center_z(mid.x)) < 27.0:
 				continue
 			var h0: float = get_terrain_height(p0.x, p0.y)
 			var h1: float = get_terrain_height(p1.x, p1.y)
@@ -621,7 +649,7 @@ func _build_vegetation_and_hills_rocks() -> void:
 		var tx: float = rng.randf_range(-355.0, 355.0)
 		var tz: float = rng.randf_range(-355.0, 355.0)
 		var ty: float = get_terrain_height(tx, tz)
-		if ty < WATER_LEVEL + 0.45:
+		if ty < WATER_LEVEL + 0.55 or absf(tz - river_center_z(tx)) < 34.0:
 			continue
 		if absf(tx + 20.0) < 13.0 or absf(tz + 45.0) < 13.0:
 			continue
@@ -634,7 +662,7 @@ func _build_vegetation_and_hills_rocks() -> void:
 			continue
 		var t_path: String = tree_paths[tree_count % 2]
 		var target_h: float = rng.randf_range(8.5, 13.5)
-		_spawn_tree(t_path, Vector3(tx, ty - 0.1, tz), rng.randf_range(0.0, TAU), target_h)
+		_spawn_tree(t_path, Vector3(tx, ty, tz), rng.randf_range(0.0, TAU), target_h)
 		tree_count += 1
 
 	# Real Sketchfab Hillside Rock Clusters
@@ -880,13 +908,19 @@ func spawn_loot(kind: String, pos: Vector3, phase: float = 0.0) -> void:
 
 
 func _spawn_tree(path: String, pos: Vector3, yaw: float, target_h: float) -> void:
-	var holder := _spawn_world_glb_holder(path, pos, yaw, target_h)
+	# Sample neighboring slope points so flared root claws sit completely buried underground on ALL hills!
+	var min_slope_y: float = pos.y
+	for off in [Vector2(2.2, 0.0), Vector2(-2.2, 0.0), Vector2(0.0, 2.2), Vector2(0.0, -2.2)]:
+		min_slope_y = minf(min_slope_y, get_terrain_height(pos.x + off.x, pos.z + off.y))
+	var root_embed: float = target_h * (0.145 if "leafy" in path else 0.125)
+	var grounded_pos := Vector3(pos.x, min_slope_y - root_embed, pos.z)
+	var holder := _spawn_world_glb_holder(path, grounded_pos, yaw, target_h)
 	if holder == null:
 		return
 	var sb := StaticBody3D.new()
 	var cs := CollisionShape3D.new()
-	var cyl := CylinderShape3D.new(); cyl.radius = 0.38; cyl.height = 3.5
-	cs.shape = cyl; cs.position = Vector3(0.0, 1.75, 0.0)
+	var cyl := CylinderShape3D.new(); cyl.radius = 0.40; cyl.height = 3.8
+	cs.shape = cyl; cs.position = Vector3(0.0, root_embed + 1.9, 0.0)
 	sb.add_child(cs); holder.add_child(sb)
 
 

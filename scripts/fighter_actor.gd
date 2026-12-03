@@ -70,6 +70,8 @@ var aim_ray_dir: Vector3 = Vector3.FORWARD
 var has_aim_target: bool = false
 var is_scoped: bool = false
 var is_crouching: bool = false
+var is_swimming: bool = false
+var gun_skin_id: String = "skin_default"
 var crouch_blend: float = 0.0
 var dead_anim_t: float = 0.0
 var spawn_protect_t: float = 0.0
@@ -109,6 +111,7 @@ func setup(p_id: int, p_name: String, p_is_player: bool, p_char_id: String, p_we
 	actor_name = p_name
 	is_player = p_is_player
 	char_id = p_char_id
+	gun_skin_id = GameState.selected_gun_skin if is_player else "skin_default"
 	katana_style_id = p_katana if ArmoryDB.weapons().has(p_katana) else "katana_0"
 	active_bomb = p_bomb if p_bomb in ["bomb_frag", "bomb_acid", "bomb_flash", "bomb_smoke"] else "bomb_frag"
 	max_hp = ArmoryDB.MAX_HP if is_player else 140.0
@@ -215,8 +218,12 @@ func _load_character_visual(c_id: String) -> void:
 	HumanoidPoser.stop_all_animations(_model_root)
 	HumanoidPoser.normalize_character_height(_model_root, 1.72)
 	_enhance_combat_materials(_model_root)
+	if is_player:
+		HumanoidPoser.apply_outfit_to_model(_model_root, GameState.selected_outfit)
 	_skeleton = HumanoidPoser.find_skeleton(_model_root)
 	_bones = HumanoidPoser.cache_bones(_skeleton)
+	if is_player and _skeleton != null:
+		HumanoidPoser.attach_cosmetic_gear(_skeleton, _bones, _pivot, GameState.selected_headgear, GameState.selected_backpack)
 
 
 func _enhance_combat_materials(node: Node) -> void:
@@ -326,7 +333,7 @@ func equip_weapon(w_id: String) -> void:
 		_gun_node.queue_free()
 		_gun_node = null
 	if _gun_socket != null:
-		_gun_node = HumanoidPoser.build_normalized_gun(w_id)
+		_gun_node = HumanoidPoser.build_normalized_gun(w_id, gun_skin_id)
 		_gun_socket.add_child(_gun_node)
 
 
@@ -664,8 +671,14 @@ func step_fighter(delta: float, move_input: Vector2, want_jump: bool, want_fire:
 		_update_pose_lod(delta, cam_pos, frame_idx, 0.0, false)
 		return
 
-	# Normal Grounded Free Fire Physics Speed + Crouch + Strafe Banking
-	if not is_on_floor():
+	# River & Lake Swimming Check + Grounded Gravity / Jump
+	var th_pre: float = KeraniganjMap.get_terrain_height(global_position.x, global_position.z)
+	var on_bridge: bool = is_on_floor() and global_position.y > KeraniganjMap.WATER_LEVEL + 0.15
+	is_swimming = (phase == Phase.GROUND) and (th_pre < KeraniganjMap.WATER_LEVEL - 0.85) and (global_position.y <= KeraniganjMap.WATER_LEVEL + 0.05) and (not on_bridge)
+	if is_swimming:
+		is_crouching = false
+		velocity.y = 0.0
+	elif not is_on_floor():
 		velocity.y -= 18.5 * delta
 		is_crouching = false
 	elif want_jump and stun_t <= 0.0:
@@ -686,34 +699,42 @@ func step_fighter(delta: float, move_input: Vector2, want_jump: bool, want_fire:
 	if move_world.length_squared() > 1.0:
 		move_world = move_world.normalized()
 	var base_spd: float = (6.3 if char_id == "jorina" else 5.8) if is_player else 4.1
-	if is_crouching:
+	if is_swimming:
+		base_spd = 3.9 if is_player else 3.2
+	elif is_crouching:
 		base_spd *= 0.56
 	elif is_scoped and is_player:
 		base_spd *= 0.68
 	var target_spd: float = base_spd * (0.45 + 0.55 * in_mag) if in_mag > 0.02 else 0.0
-	var acc: float = minf(1.0, delta * (18.0 if in_mag > 0.05 else 14.0))
+	var acc: float = minf(1.0, delta * (10.0 if is_swimming else (18.0 if in_mag > 0.05 else 14.0)))
 	velocity.x = lerpf(velocity.x, move_world.x * target_spd, acc)
 	velocity.z = lerpf(velocity.z, move_world.z * target_spd, acc)
 	move_and_slide()
 
 	var th_g: float = KeraniganjMap.get_terrain_height(global_position.x, global_position.z)
-	if global_position.y < th_g:
+	if is_swimming:
+		var swim_y: float = KeraniganjMap.WATER_LEVEL - 1.12
+		global_position.y = lerpf(global_position.y, swim_y, minf(1.0, delta * 9.0))
+	elif global_position.y < th_g:
 		global_position.y = th_g
 		if velocity.y < 0.0:
 			velocity.y = 0.0
 
+	if _gun_socket != null:
+		_gun_socket.visible = not is_swimming
 	if _shadow_disc != null:
-		_shadow_disc.visible = true
-		var h_off: float = maxf(0.0, global_position.y - th_g)
-		var sc_s: float = clampf(1.0 - h_off * 0.14, 0.35, 1.0)
-		_shadow_disc.scale = Vector3.ONE * sc_s
-		_shadow_disc.position.y = 0.03 - minf(h_off, 0.6)
+		_shadow_disc.visible = not is_swimming
+		if not is_swimming:
+			var h_off: float = maxf(0.0, global_position.y - th_g)
+			var sc_s: float = clampf(1.0 - h_off * 0.14, 0.35, 1.0)
+			_shadow_disc.scale = Vector3.ONE * sc_s
+			_shadow_disc.position.y = 0.03 - minf(h_off, 0.6)
 
 	if _model_root != null:
 		var bank: float = clampf(-eff_in.x * 0.045, -0.05, 0.05) * (1.0 - crouch_blend * 0.5)
 		_model_root.rotation.z = lerpf(_model_root.rotation.z, bank, minf(1.0, delta * 10.0))
 
-	if want_fire and stun_t <= 0.0 and fire_cd <= 0.0 and reload_timer <= 0.0:
+	if want_fire and not is_swimming and stun_t <= 0.0 and fire_cd <= 0.0 and reload_timer <= 0.0:
 		_perform_fire(space_state, all_actors)
 
 	var h_spd: float = Vector2(velocity.x, velocity.z).length()
@@ -747,7 +768,8 @@ func _update_pose_lod(_delta: float, cam_pos: Vector3, frame_idx: int, h_spd: fl
 		is_sky,
 		phase == Phase.PARACHUTE,
 		crouch_blend,
-		reload_timer
+		reload_timer,
+		is_swimming
 	)
 
 

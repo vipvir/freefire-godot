@@ -89,7 +89,7 @@ static func normalize_character_height(model: Node3D, target_height: float = 1.7
 	return base_fb
 
 
-static func build_normalized_gun(weapon_id: String) -> Node3D:
+static func build_normalized_gun(weapon_id: String, gun_skin_id: String = "skin_default") -> Node3D:
 	var holder := Node3D.new()
 	holder.name = "Gun_" + weapon_id
 	var spec: Dictionary = ArmoryDB.get_weapon(weapon_id)
@@ -108,11 +108,20 @@ static func build_normalized_gun(weapon_id: String) -> Node3D:
 
 	var gun_root := inst as Node3D
 	stop_all_animations(gun_root)
-	# Rotate -PI/2 on Y (or per-GLB override) so longest barrel points forward along +Z
-	gun_root.rotation.y = float(spec.get("rot_y", -PI * 0.5))
+
+	# Orthonormal basis mapping GLB (fwd_axis -> +Z muzzle, up_axis -> +Y top)
+	var f_v: Vector3 = (spec.get("fwd_axis", Vector3(1.0, 0.0, 0.0)) as Vector3).normalized()
+	var u_v: Vector3 = (spec.get("up_axis", Vector3(0.0, 1.0, 0.0)) as Vector3).normalized()
+	var r_v: Vector3 = u_v.cross(f_v).normalized()
+	if r_v.length_squared() < 1e-4:
+		u_v = Vector3.UP
+		r_v = u_v.cross(f_v).normalized()
+	u_v = f_v.cross(r_v).normalized()
+	var align_b := Basis(r_v, u_v, f_v).transposed().orthonormalized()
+	gun_root.transform = Transform3D(align_b, Vector3.ZERO)
 	holder.add_child(gun_root)
 
-	_apply_weapon_skin(gun_root, spec)
+	_apply_weapon_skin(gun_root, spec, gun_skin_id)
 
 	var target_len: float = float(spec.get("len", 0.70))
 	var back_overhang: float = float(spec.get("back", 0.20))
@@ -121,7 +130,7 @@ static func build_normalized_gun(weapon_id: String) -> Node3D:
 	var raw_res: Dictionary = compute_aabb(gun_root, Transform3D.IDENTITY)
 	if bool(raw_res.get("ok", false)):
 		var raw_box: AABB = raw_res["box"] as AABB
-		var raw_len: float = maxf(0.005, maxf(raw_box.size.z, raw_box.size.x))
+		var raw_len: float = maxf(0.005, maxf(raw_box.size.z, raw_box.size.x * 0.5))
 		var s: float = target_len / raw_len
 		gun_root.scale = Vector3.ONE * s
 
@@ -129,7 +138,6 @@ static func build_normalized_gun(weapon_id: String) -> Node3D:
 		if bool(scaled_res.get("ok", false)):
 			var sb: AABB = scaled_res["box"] as AABB
 			var center_x: float = sb.position.x + sb.size.x * 0.5
-			# Place handle/grip at origin (0, 0, 0) inside right palm
 			var y_ratio: float = 0.50 if bool(spec.get("center_y", false)) else 0.28
 			var grip_anchor_y: float = sb.position.y + sb.size.y * y_ratio
 			gun_root.position = Vector3(
@@ -140,38 +148,159 @@ static func build_normalized_gun(weapon_id: String) -> Node3D:
 	return holder
 
 
-static func _apply_weapon_skin(node: Node, spec: Dictionary) -> void:
+static func _apply_weapon_skin(node: Node, spec: Dictionary, gun_skin_id: String = "skin_default") -> void:
 	var has_katana: bool = spec.has("blade") and spec.has("edge")
+	var gskin: Dictionary = ArmoryDB.get_gun_skin(gun_skin_id)
+	var use_gskin: bool = (not has_katana) and (not bool(gskin.get("raw", true))) and str(spec.get("cat", "")) != "KATANA"
 	var has_gun_tint: bool = spec.has("pri") and spec.has("acc")
-	if not has_katana and not has_gun_tint:
+	if not has_katana and not use_gskin and not has_gun_tint:
 		return
 	if node is MeshInstance3D:
 		var mi := node as MeshInstance3D
 		if mi.mesh != null:
 			for si in mi.mesh.get_surface_count():
-				var m: Material = mi.mesh.surface_get_material(si)
+				var m: Material = mi.get_active_material(si)
+				if m == null:
+					m = mi.mesh.surface_get_material(si)
 				if m is BaseMaterial3D:
 					var dup := m.duplicate() as BaseMaterial3D
-					var mname: String = m.resource_name
+					var mname: String = m.resource_name.to_lower()
 					if has_katana:
-						if "Blade" in mname:
-							dup.albedo_color = spec["blade"] as Color
-						elif "Edge" in mname:
+						if "edge" in mname or "guard" in mname or "tsuba" in mname or si == 1:
 							var ecol: Color = spec["edge"] as Color
 							dup.albedo_color = ecol
 							dup.emission_enabled = true
 							dup.emission = ecol
-							dup.emission_energy_multiplier = 1.35
-						elif "Hilt" in mname:
+							dup.emission_energy_multiplier = 1.15
+						elif "hilt" in mname or "wrap" in mname or "handle" in mname:
 							dup.albedo_color = spec["hilt"] as Color
+						else:
+							var bcol: Color = spec["blade"] as Color
+							dup.albedo_color = bcol.lerp(Color.WHITE, 0.25)
+							dup.metallic = 0.72
+							dup.roughness = 0.26
+					elif use_gskin:
+						var scol: Color = gskin["col"] as Color
+						var blend_amt: float = 0.58 if (si % 2 == 0) else 0.25
+						dup.albedo_color = dup.albedo_color.lerp(scol, blend_amt)
+						dup.metallic = maxf(dup.metallic, float(gskin.get("metal", 0.3)))
+						var em_e: float = float(gskin.get("energy", 0.0))
+						if em_e > 0.05 and (si % 2 == 0):
+							dup.emission_enabled = true
+							dup.emission = gskin["emit"] as Color
+							dup.emission_energy_multiplier = em_e * 0.45
 					elif has_gun_tint:
-						if "Primary" in mname:
+						if "primary" in mname:
 							dup.albedo_color = spec["pri"] as Color
-						elif "Accent" in mname:
+						elif "accent" in mname:
 							dup.albedo_color = spec["acc"] as Color
 					mi.set_surface_override_material(si, dup)
 	for child in node.get_children():
-		_apply_weapon_skin(child, spec)
+		_apply_weapon_skin(child, spec, gun_skin_id)
+
+
+static func apply_outfit_to_model(model: Node, outfit_id: String) -> void:
+	if model == null:
+		return
+	var out: Dictionary = ArmoryDB.get_outfit(outfit_id)
+	var is_raw: bool = bool(out.get("raw", true))
+	var pri: Color = out.get("pri", Color.WHITE) as Color
+	var trim: Color = out.get("trim", Color.WHITE) as Color
+	var vest: Color = out.get("vest", Color.WHITE) as Color
+	_tint_outfit_recursive(model, is_raw, pri, trim, vest)
+
+
+static func _tint_outfit_recursive(node: Node, is_raw: bool, pri: Color, trim: Color, vest: Color) -> void:
+	if node is MeshInstance3D:
+		var mi := node as MeshInstance3D
+		if mi.mesh != null:
+			for si in mi.mesh.get_surface_count():
+				var m: Material = mi.get_active_material(si)
+				if m == null:
+					m = mi.mesh.surface_get_material(si)
+				if m is BaseMaterial3D:
+					var m_name: String = m.resource_name.to_lower()
+					if "eye" in m_name or "skin" in m_name or "face" in m_name or "head" in m_name or "hair" in m_name or "cornea" in m_name or "lash" in m_name or "mouth" in m_name or "teeth" in m_name:
+						continue
+					var dup := m.duplicate() as BaseMaterial3D
+					if is_raw:
+						dup.albedo_color = Color.WHITE
+					elif "gold" in m_name or "trim" in m_name or "deco" in m_name or "strap" in m_name or "belt" in m_name:
+						dup.albedo_color = dup.albedo_color.lerp(trim, 0.72)
+					elif "armor" in m_name or "vest" in m_name or "boot" in m_name or "shoe" in m_name or "pant" in m_name:
+						dup.albedo_color = dup.albedo_color.lerp(vest.lightened(0.25), 0.65)
+					else:
+						dup.albedo_color = dup.albedo_color.lerp(pri, 0.72)
+					mi.set_surface_override_material(si, dup)
+	for child in node.get_children():
+		_tint_outfit_recursive(child, is_raw, pri, trim, vest)
+
+
+static func attach_cosmetic_gear(skel: Skeleton3D, bones: Dictionary, rig_node: Node3D, headgear_id: String, backpack_id: String) -> void:
+	if rig_node == null:
+		return
+	for old_name in ["FFHeadgearAttach", "FFBackpackAttach"]:
+		var old := rig_node.find_child(old_name, true, false)
+		if old != null:
+			old.queue_free()
+	if skel == null:
+		return
+
+	# Scale inverse to normalized model scale so cosmetic sizes are in true meters
+	var inv_s: float = 1.0 / maxf(0.001, (rig_node.get_child(0) as Node3D).scale.x if rig_node.get_child_count() > 0 else 1.0)
+	if headgear_id != "" and headgear_id != "head_none":
+		var h_idx: int = int(bones.get("head", -1))
+		if h_idx >= 0:
+			var sp: Dictionary = ArmoryDB.get_headgear(headgear_id)
+			var st: String = str(sp.get("style", "none"))
+			if st != "none":
+				var ba := BoneAttachment3D.new()
+				ba.name = "FFHeadgearAttach"
+				ba.bone_idx = h_idx
+				skel.add_child(ba)
+				var holder := Node3D.new()
+				holder.scale = Vector3.ONE * inv_s
+				ba.add_child(holder)
+				var m_main := StandardMaterial3D.new(); m_main.albedo_color = sp["col"] as Color; m_main.roughness = 0.35; m_main.metallic = 0.45
+				var m_acc := StandardMaterial3D.new(); m_acc.albedo_color = sp["acc"] as Color; m_acc.roughness = 0.25; m_acc.metallic = 0.65
+				if st == "visor":
+					m_acc.emission_enabled = true; m_acc.emission = sp["acc"] as Color; m_acc.emission_energy_multiplier = 1.4
+					var vbx := MeshInstance3D.new(); var bm := BoxMesh.new(); bm.size = Vector3(0.20, 0.055, 0.14); vbx.mesh = bm
+					vbx.position = Vector3(0.0, 0.11, 0.08); vbx.material_override = m_acc; holder.add_child(vbx)
+				elif st == "crown":
+					var tor := MeshInstance3D.new(); var tm := TorusMesh.new(); tm.inner_radius = 0.095; tm.outer_radius = 0.125; tor.mesh = tm
+					tor.position = Vector3(0.0, 0.18, 0.0); tor.material_override = m_main; holder.add_child(tor)
+					var gem := MeshInstance3D.new(); var gm := BoxMesh.new(); gm.size = Vector3(0.04, 0.055, 0.03); gem.mesh = gm
+					gem.position = Vector3(0.0, 0.21, 0.11); gem.material_override = m_acc; holder.add_child(gem)
+				elif st == "cap":
+					var dome := MeshInstance3D.new(); var sm := SphereMesh.new(); sm.radius = 0.118; sm.height = 0.15; dome.mesh = sm
+					dome.position = Vector3(0.0, 0.14, 0.0); dome.material_override = m_main; holder.add_child(dome)
+					var brim := MeshInstance3D.new(); var bm := BoxMesh.new(); bm.size = Vector3(0.18, 0.02, 0.12); brim.mesh = bm
+					brim.position = Vector3(0.0, 0.12, 0.12); brim.rotation.x = 0.18; brim.material_override = m_acc; holder.add_child(brim)
+				else: # helmet Lv3
+					var h_dome := MeshInstance3D.new(); var sm := SphereMesh.new(); sm.radius = 0.132; sm.height = 0.21; h_dome.mesh = sm
+					h_dome.position = Vector3(0.0, 0.12, 0.0); h_dome.material_override = m_main; holder.add_child(h_dome)
+					var visor := MeshInstance3D.new(); var bm := BoxMesh.new(); bm.size = Vector3(0.19, 0.075, 0.09); visor.mesh = bm
+					visor.position = Vector3(0.0, 0.10, 0.09); visor.material_override = m_acc; holder.add_child(visor)
+
+	if backpack_id != "" and backpack_id != "pack_none":
+		var sp_idx: int = int(bones.get("spine2", bones.get("spine", -1)))
+		if sp_idx >= 0:
+			var bp: Dictionary = ArmoryDB.get_backpack(backpack_id)
+			if int(bp.get("tier", 0)) > 0:
+				var ba2 := BoneAttachment3D.new()
+				ba2.name = "FFBackpackAttach"
+				ba2.bone_idx = sp_idx
+				skel.add_child(ba2)
+				var holder2 := Node3D.new()
+				holder2.scale = Vector3.ONE * inv_s
+				ba2.add_child(holder2)
+				var p_mat := StandardMaterial3D.new(); p_mat.albedo_color = bp["col"] as Color; p_mat.roughness = 0.42; p_mat.metallic = 0.28
+				var a_mat := StandardMaterial3D.new(); a_mat.albedo_color = bp["acc"] as Color; a_mat.roughness = 0.30; a_mat.metallic = 0.55
+				var body := MeshInstance3D.new(); var bm := BoxMesh.new(); bm.size = Vector3(0.28, 0.36, 0.15); body.mesh = bm
+				body.position = Vector3(0.0, 0.05, -0.17); body.material_override = p_mat; holder2.add_child(body)
+				var top_p := MeshInstance3D.new(); var b2 := BoxMesh.new(); b2.size = Vector3(0.24, 0.10, 0.17); top_p.mesh = b2
+				top_p.position = Vector3(0.0, 0.21, -0.17); top_p.material_override = a_mat; holder2.add_child(top_p)
 
 
 static func find_skeleton(root: Node) -> Skeleton3D:
@@ -474,12 +603,12 @@ static func pose_lobby_hero(
 			aim_bone_world(skel, r_arm, r_fore, (Vector3.DOWN * 0.82 + char_right * (0.18 + shift * 0.03) + fwd * 0.15).normalized(), false)
 			aim_bone_world(skel, r_fore, r_hand, (fwd * 0.78 + char_left * 0.42 + Vector3.UP * (0.19 + sway * 1.5)).normalized(), true)
 
-	# Snap GunSocket right to RightHand world position and aim +Z along gun_dir
+	# Snap GunSocket right to RightHand PALM center (+3.8cm forward from wrist) and aim +Z along gun_dir
 	var grip_world: Vector3 = rig_node.global_position + Vector3(0.0, 1.15, 0.0) + fwd * 0.25
 	if gun_socket != null and is_instance_valid(gun_socket):
 		skel.force_update_all_bone_transforms()
 		if r_hand >= 0:
-			grip_world = skel.to_global(skel.get_bone_global_pose(r_hand).origin)
+			grip_world = skel.to_global(skel.get_bone_global_pose(r_hand).origin) + gun_dir * 0.038 + Vector3(0.0, -0.015, 0.0)
 		gun_socket.global_position = grip_world
 		var up_v: Vector3 = Vector3.FORWARD if absf(gun_dir.dot(Vector3.UP)) > 0.98 else Vector3.UP
 		gun_socket.look_at(gun_socket.global_position - gun_dir, up_v)
@@ -509,7 +638,8 @@ static func pose_combat_character(
 	is_skydiving: bool,
 	has_parachute: bool,
 	crouch_blend: float = 0.0,
-	reload_t: float = 0.0
+	reload_t: float = 0.0,
+	is_swimming: bool = false
 ) -> void:
 	if skel == null or rig_node == null or not rig_node.is_inside_tree():
 		return
@@ -571,6 +701,38 @@ static func pose_combat_character(
 			if l_arm >= 0 and l_fore >= 0 and l_hand >= 0:
 				aim_bone_world(skel, l_arm, l_fore, (char_left * 0.88 + Vector3.UP * (0.28 - flt) - fwd * 0.25).normalized())
 				aim_bone_world(skel, l_fore, l_hand, (char_left * 0.55 + fwd * 0.65 + Vector3.UP * 0.40).normalized())
+		return
+
+	if is_swimming:
+		var sw_spd: float = 4.2 + clampf(move_speed / 3.8, 0.0, 1.0) * 3.8
+		var stroke: float = sin(phase_time * sw_spd)
+		var stroke_c: float = cos(phase_time * sw_spd)
+		rig_node.position.y = sin(phase_time * 3.2) * 0.05
+		if spine >= 0 and spine2 >= 0:
+			aim_bone_world(skel, spine, spine2, (fwd * 0.88 + Vector3.UP * 0.42 + char_left * (stroke * 0.14)).normalized(), false, 0.45)
+		if head >= 0:
+			var rest_h_sw: Quaternion = skel.get_bone_rest(head).basis.get_rotation_quaternion()
+			skel.set_bone_pose_rotation(head, rest_h_sw * Quaternion(Vector3.RIGHT, -0.52))
+		# Prone kicking legs behind body
+		if l_thigh >= 0 and l_shin >= 0:
+			aim_bone_world(skel, l_thigh, l_shin, (-fwd * 0.90 + Vector3.UP * (stroke * 0.22 - 0.18)).normalized(), false, 0.45)
+		if r_thigh >= 0 and r_shin >= 0:
+			aim_bone_world(skel, r_thigh, r_shin, (-fwd * 0.90 + Vector3.UP * (-stroke * 0.22 - 0.18)).normalized(), false, 0.45)
+		skel.force_update_all_bone_transforms()
+		if l_shin >= 0 and l_foot >= 0:
+			aim_bone_world(skel, l_shin, l_foot, (-fwd * 0.86 + Vector3.UP * (stroke * 0.35 - 0.22)).normalized(), false, 0.45)
+		if r_shin >= 0 and r_foot >= 0:
+			aim_bone_world(skel, r_shin, r_foot, (-fwd * 0.86 + Vector3.UP * (-stroke * 0.35 - 0.22)).normalized(), false, 0.45)
+		# Alternating crawl/breaststroke arm pulls
+		if r_arm >= 0 and r_fore >= 0 and r_hand >= 0:
+			aim_bone_world(skel, r_arm, r_fore, (fwd * (0.45 + stroke * 0.48) + char_right * (0.65 - stroke_c * 0.20) + Vector3.DOWN * (0.28 - stroke_c * 0.25)).normalized(), false, 0.5)
+		if l_arm >= 0 and l_fore >= 0 and l_hand >= 0:
+			aim_bone_world(skel, l_arm, l_fore, (fwd * (0.45 - stroke * 0.48) + char_left * (0.65 + stroke_c * 0.20) + Vector3.DOWN * (0.28 + stroke_c * 0.25)).normalized(), false, 0.5)
+		skel.force_update_all_bone_transforms()
+		if r_arm >= 0 and r_fore >= 0 and r_hand >= 0:
+			aim_bone_world(skel, r_fore, r_hand, (fwd * 0.72 + Vector3.DOWN * (0.22 + stroke * 0.30)).normalized(), false, 0.5)
+		if l_arm >= 0 and l_fore >= 0 and l_hand >= 0:
+			aim_bone_world(skel, l_fore, l_hand, (fwd * 0.72 + Vector3.DOWN * (0.22 - stroke * 0.30)).normalized(), false, 0.5)
 		return
 
 	# Grounded / Jumping / Crouching Combat Animation (Fluid athletic human stride + slerp blending)
@@ -689,7 +851,7 @@ static func pose_combat_character(
 	if gun_socket != null and is_instance_valid(gun_socket):
 		skel.force_update_all_bone_transforms()
 		if r_hand >= 0:
-			grip_world = skel.to_global(skel.get_bone_global_pose(r_hand).origin)
+			grip_world = skel.to_global(skel.get_bone_global_pose(r_hand).origin) + gun_dir * 0.038 + Vector3(0.0, -0.015, 0.0)
 		gun_socket.global_position = grip_world
 		var up_v: Vector3 = Vector3.FORWARD if absf(gun_dir.dot(Vector3.UP)) > 0.98 else Vector3.UP
 		gun_socket.look_at(gun_socket.global_position - gun_dir, up_v)

@@ -5,7 +5,7 @@ Downloaded via Sketchfab Data API v3 for FreeFire Godot (`vipvir/freefire-godot`
 ## Characters (5)
 1. **JORINA** (`assets/models/characters/jorina.glb`): *Indian Woman in Saree* by Nodeaxis Interactive (`b5965a93b03440dea65160f7cbac1fc7`, Sketchfab Standard License)
 2. **COMMANDO** (`assets/models/characters/ksk.glb`): *German KSK operator - rigged* by 42manako (`110daf3d1884412989e41dc95866c579`, CC Attribution)
-3. **ARIA** (`assets/models/characters/survivor.glb`): *Apocalypse: Geared Survivor [Female]* by CatBYTE Studio (`d1c1e02a06aa40978d9e9d27ba0c6157`, CC Attribution-NonCommercial)
+3. **ARIA** (`assets/models/characters/survivor.glb`): *Female full-body Ninja avatar* (`490dfcc890694c3cb711869fd9f98e4b`, Rigged PBR GLB)
 4. **VIKTOR** (`assets/models/characters/winter.glb`): *Winter Soldier(FREE)(Textured)(Rigged)* (`b9591dd5ac5645bebf28764c68f95326`, CC Attribution)
 5. **NATASHA** (`assets/models/characters/widow.glb`): *Black Widow – Animated 3D Character* by Kmirp99 (`da36a24d113f49908459bf33e00a1f1e`, CC Attribution)
 
@@ -38,3 +38,6 @@ Downloaded via Sketchfab Data API v3 for FreeFire Godot (`vipvir/freefire-godot`
 - **Hillside Rock Pack** (`assets/models/world/rock_pack.glb`): (`9ae953d0368f4d34ad985ada938fcc26`)
 - **M24 Sniper Rifle** (`assets/models/guns/sniper_m24.glb`): (`92a68245d813405f849fd0f023c09bfe`)
 - **AC80 DMR Rifle** (`assets/models/guns/dmr_ac80.glb`): (`12bea6cc5949427590725eee7990c2cc`)
+
+## Sketchfab Real 3D Guns & Melee Pack (15)
+- **SCAR-L** (`b2e9c510a4424ff3bd94c57bc62959d9`), **AUG A1** (`eaccd7c21e6e4671abbe5f4ad54337c7`), **M4A1 / Perun** (`c9ca2fef01a24787bdd533ceb7bf7c42`), **MP40** (`f532f7ca09874e4da8d4916490697964`), **FN P90** (`150101751e824b7fb83139caf1266f09`), **SPAS-12** (`c95154ea2348443e9195250a6ad122cb`), **AWM** (`00f1e5c30fb7453a8d429848ec893c6f`), **M249** (`88f1c32fdeef49689808b06feb30e3e0`), **USP Pistol** (`93789f0b29d04422ac75f38baf9402b3`), **Glock-17/18** (`aeb171380b2b490c80aa04b4ee1a9366`), **Revolver** (`9191c62d1cec4087809102dcc81493bb`), **M500 Magnum** (`fe79d4a23da8403a88a8f0fc792737e5`), **Mini Uzi** (`4b585cdf292d4f0798ce40f0d5ff2507`), **Katana** (`b061754e94ce434cbe1396b3bb6d8abc`), **Karambit Knife** (`babd8edd1884452293341500517e6418`).

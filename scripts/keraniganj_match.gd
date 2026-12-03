@@ -1026,6 +1026,8 @@ func _update_hud_banner() -> void:
 		banner = "AIRDROP · ALTITUDE %dm" % int(maxf(0.0, _player.global_position.y - gh))
 	elif _player.spawn_protect_t > 0.0:
 		banner = "%s · SHIELD %.1fs" % [mm_s, _player.spawn_protect_t]
+	elif _player.is_swimming:
+		banner = "%s · SWIMMING IN BURIGANGA / LAKE" % mm_s
 	elif _zone_shrinking:
 		banner = "%s · SHRINK %d/6 · %02ds" % [mm_s, _zone_stage + 1, ceili(maxf(0.0, _zone_timer))]
 	else:
