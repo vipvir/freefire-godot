@@ -113,7 +113,10 @@ func _connect_ui() -> void:
 		_target_yaw += dx * 0.009
 	)
 	_ui.start_pressed.connect(func() -> void:
-		_ui.show_toast("Lobby Approved? Say OK to add the 2.5D Keraniganj Match!")
+		GameState.selected_char = _current_char
+		GameState.selected_weapon = _current_weapon
+		GameState.vault_style_idx = _current_vault_idx
+		get_tree().change_scene_to_file("res://scenes/keraniganj_match.tscn")
 	)
 
 

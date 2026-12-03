@@ -1,0 +1,533 @@
+class_name KeraniganjMap
+extends Node3D
+
+const MAP_HALF := 140.0
+const WARMUP_CENTER := Vector3(0.0, 0.0, -260.0)
+const WARMUP_HALF := 28.0
+
+var loot_items: Array[Dictionary] = []
+var loot_spawn_points: Array[Vector3] = []
+var drop_targets: Array[Vector3] = []
+
+var _zone_ring: MeshInstance3D = null
+var _zone_wall_mat: StandardMaterial3D = null
+var _cache: Dictionary = {}
+var _time: float = 0.0
+
+
+func _ready() -> void:
+	_build_sky_and_lighting()
+	_build_warmup_island()
+	_build_keraniganj_terrain()
+	_build_town_bazaar()
+	_build_village_keraniganj()
+	_build_vegetation_and_grass()
+	_build_safe_zone_wall()
+	_populate_loot()
+
+
+func _process(delta: float) -> void:
+	_time += delta
+	for item in loot_items:
+		if not bool(item.get("active", false)):
+			continue
+		var vis: Node3D = item.get("node") as Node3D
+		if vis != null and is_instance_valid(vis):
+			vis.rotation.y += delta * 2.1
+			vis.position.y = float(item.get("base_y", 0.35)) + sin(_time * 3.0 + float(item.get("phase", 0.0))) * 0.08
+
+
+func update_zone_visual(center: Vector2, radius: float) -> void:
+	if _zone_ring != null:
+		_zone_ring.global_position = Vector3(center.x, 18.0, center.y)
+		_zone_ring.scale = Vector3(maxf(2.0, radius), 1.0, maxf(2.0, radius))
+
+
+func spawn_cargo_plane() -> Node3D:
+	var plane := Node3D.new()
+	plane.name = "KeraniganjCargoPlane"
+	var prop: Node3D = _load_world_glb("res://assets/models/world/plane.glb", 26.0, false)
+	if prop != null:
+		plane.add_child(prop)
+	# Warm engine exhaust / wingtip beacon glow
+	var glow_mat := StandardMaterial3D.new()
+	glow_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	glow_mat.albedo_color = Color(1.0, 0.65, 0.22)
+	for wx in [-12.2, 12.2]:
+		var tip := MeshInstance3D.new()
+		var sp := SphereMesh.new()
+		sp.radius = 0.32
+		tip.mesh = sp
+		tip.position = Vector3(wx, 1.5, 0.4)
+		tip.material_override = glow_mat
+		plane.add_child(tip)
+	add_child(plane)
+	return plane
+
+
+func _build_sky_and_lighting() -> void:
+	var sky_mat := ProceduralSkyMaterial.new()
+	sky_mat.sky_top_color = Color(0.14, 0.34, 0.62)
+	sky_mat.sky_horizon_color = Color(0.84, 0.56, 0.36)
+	sky_mat.sky_curve = 0.14
+	sky_mat.ground_bottom_color = Color(0.12, 0.16, 0.14)
+	sky_mat.ground_horizon_color = Color(0.55, 0.44, 0.34)
+	sky_mat.sun_angle_max = 18.0
+
+	var sky := Sky.new()
+	sky.sky_material = sky_mat
+
+	var env := Environment.new()
+	env.background_mode = Environment.BG_SKY
+	env.sky = sky
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+	env.ambient_light_sky_contribution = 0.60
+	env.ambient_light_energy = 0.85
+	env.tonemap_mode = Environment.TONE_MAPPER_ACES
+	env.tonemap_exposure = 1.05
+	env.fog_enabled = true
+	env.fog_light_color = Color(0.72, 0.62, 0.52)
+	env.fog_density = 0.0022
+
+	var we := WorldEnvironment.new()
+	we.environment = env
+	add_child(we)
+
+	var sun := DirectionalLight3D.new()
+	sun.light_color = Color(1.0, 0.92, 0.80)
+	sun.light_energy = 1.65
+	sun.shadow_enabled = true
+	sun.directional_shadow_max_distance = 65.0
+	sun.shadow_bias = 0.05
+	sun.shadow_normal_bias = 1.8
+	sun.rotation_degrees = Vector3(-42.0, 32.0, 0.0)
+	add_child(sun)
+
+
+func _build_warmup_island() -> void:
+	# 10-second Pre-Match Island where 50 players run, jump, shoot, and interact!
+	var deck_mat := StandardMaterial3D.new()
+	deck_mat.albedo_texture = _make_tarmac_tex()
+	deck_mat.roughness = 0.85
+	deck_mat.uv1_scale = Vector3(12.0, 12.0, 1.0)
+	deck_mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+
+	_make_static_box(WARMUP_CENTER + Vector3(0.0, -0.5, 0.0), Vector3(WARMUP_HALF * 2.0 + 8.0, 1.0, WARMUP_HALF * 2.0 + 8.0), deck_mat)
+
+	# Perimeter fence / low concrete barriers so nobody falls off the island
+	var rail_mat := _mat(Color(0.86, 0.58, 0.14), 0.72, 0.15)
+	var wall_h := 1.8
+	_make_static_box(WARMUP_CENTER + Vector3(0.0, wall_h * 0.5, -WARMUP_HALF), Vector3(WARMUP_HALF * 2.0, wall_h, 0.8), rail_mat)
+	_make_static_box(WARMUP_CENTER + Vector3(0.0, wall_h * 0.5, WARMUP_HALF), Vector3(WARMUP_HALF * 2.0, wall_h, 0.8), rail_mat)
+	_make_static_box(WARMUP_CENTER + Vector3(-WARMUP_HALF, wall_h * 0.5, 0.0), Vector3(0.8, wall_h, WARMUP_HALF * 2.0), rail_mat)
+	_make_static_box(WARMUP_CENTER + Vector3(WARMUP_HALF, wall_h * 0.5, 0.0), Vector3(0.8, wall_h, WARMUP_HALF * 2.0), rail_mat)
+
+	# Tactical obstacles & jump platforms on Warmup Island
+	_spawn_world_prop("res://assets/models/props/container.glb", WARMUP_CENTER + Vector3(-9.0, 0.0, -7.0), 0.4, 5.2, true)
+	_spawn_world_prop("res://assets/models/props/container.glb", WARMUP_CENTER + Vector3(10.0, 0.0, 6.0), -0.5, 5.2, true)
+	_spawn_world_prop("res://assets/models/props/airdrop.glb", WARMUP_CENTER + Vector3(0.0, 0.0, -9.0), 0.2, 1.6, true)
+	_spawn_world_prop("res://assets/models/props/sandbag.glb", WARMUP_CENTER + Vector3(-6.0, 0.0, 9.0), 0.15, 3.8, true)
+	_spawn_world_prop("res://assets/models/props/crate.glb", WARMUP_CENTER + Vector3(7.0, 0.0, -7.5), -0.6, 1.8, true)
+
+	# Jump step-crates for parkour during the 10-second warmup!
+	var step_mat := _mat(Color(0.24, 0.30, 0.36), 0.70, 0.25)
+	_make_static_box(WARMUP_CENTER + Vector3(3.5, 0.45, 2.0), Vector3(1.8, 0.9, 1.8), step_mat)
+	_make_static_box(WARMUP_CENTER + Vector3(5.6, 0.95, 2.0), Vector3(1.8, 1.9, 1.8), step_mat)
+
+
+func _build_keraniganj_terrain() -> void:
+	# Lush Bangladeshi soil/grass ground across 280m x 280m
+	var ground_mat := StandardMaterial3D.new()
+	ground_mat.albedo_texture = _make_keraniganj_ground_tex()
+	ground_mat.roughness = 0.92
+	ground_mat.uv1_scale = Vector3(26.0, 26.0, 1.0)
+	ground_mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	_make_static_box(Vector3(0.0, -0.5, 0.0), Vector3(MAP_HALF * 2.0 + 16.0, 1.0, MAP_HALF * 2.0 + 16.0), ground_mat)
+
+	# Paved Asphalt & Brick Keraniganj Crossroads (Town West <-> Village East + North <-> River South)
+	var road_mat := _mat(Color(0.18, 0.19, 0.21), 0.86, 0.05)
+	var stripe_mat := _mat(Color(0.88, 0.72, 0.24), 0.70, 0.0)
+	_make_visual_box(Vector3(0.0, 0.015, 0.0), Vector3(12.0, 0.03, MAP_HALF * 1.85), road_mat)
+	_make_visual_box(Vector3(0.0, 0.018, 0.0), Vector3(MAP_HALF * 1.85, 0.03, 12.0), road_mat)
+	for k in range(-12, 13):
+		if abs(k) > 1:
+			_make_visual_box(Vector3(0.0, 0.035, float(k) * 10.0), Vector3(0.35, 0.02, 4.0), stripe_mat)
+			_make_visual_box(Vector3(float(k) * 10.0, 0.035, 0.0), Vector3(4.0, 0.02, 0.35), stripe_mat)
+
+	# Buriganga River Sandbank & Water Strip on South Edge (z > 116)
+	var sand_mat := _mat(Color(0.68, 0.58, 0.42), 0.92, 0.0)
+	var river_mat := _mat(Color(0.10, 0.34, 0.48), 0.16, 0.35)
+	_make_visual_box(Vector3(0.0, 0.012, 118.0), Vector3(MAP_HALF * 2.0, 0.04, 14.0), sand_mat)
+	_make_visual_box(Vector3(0.0, -0.05, 134.0), Vector3(MAP_HALF * 2.2, 0.1, 22.0), river_mat)
+
+	# Invisible boundary guard walls around 280m x 280m Keraniganj perimeter
+	var b_h := 6.0
+	_make_invisible_wall(Vector3(0.0, b_h * 0.5, -MAP_HALF), Vector3(MAP_HALF * 2.0, b_h, 2.0))
+	_make_invisible_wall(Vector3(0.0, b_h * 0.5, 122.0), Vector3(MAP_HALF * 2.0, b_h, 2.0))
+	_make_invisible_wall(Vector3(-MAP_HALF, b_h * 0.5, 0.0), Vector3(2.0, b_h, MAP_HALF * 2.0))
+	_make_invisible_wall(Vector3(MAP_HALF, b_h * 0.5, 0.0), Vector3(2.0, b_h, MAP_HALF * 2.0))
+
+
+func _build_town_bazaar() -> void:
+	# West & Center-North: Town Buildings, Shipping Yard & Desi CNG Auto-Rickshaws
+	var buildings := [
+		["res://assets/models/world/town_bldg.glb", Vector3(-36.0, 0.0, -34.0), 0.0, 14.0],
+		["res://assets/models/world/town_corner.glb", Vector3(-22.0, 0.0, -18.0), PI * 0.5, 12.0],
+		["res://assets/models/world/town_bldg.glb", Vector3(-56.0, 0.0, -18.0), 0.0, 14.0],
+		["res://assets/models/world/town_corner.glb", Vector3(-34.0, 0.0, 22.0), -PI * 0.5, 12.0],
+		["res://assets/models/world/town_bldg.glb", Vector3(-58.0, 0.0, 32.0), PI, 14.0],
+		["res://assets/models/world/town_corner.glb", Vector3(-86.0, 0.0, -45.0), 0.0, 12.5],
+		["res://assets/models/world/town_bldg.glb", Vector3(-82.0, 0.0, 16.0), PI * 0.5, 13.5],
+		["res://assets/models/world/town_corner.glb", Vector3(24.0, 0.0, -32.0), PI, 12.0],
+	]
+	for b in buildings:
+		_spawn_world_prop(b[0], b[1], b[2], b[3], true)
+		drop_targets.append(b[1] + Vector3(8.0, 0.0, 8.0))
+		loot_spawn_points.append(b[1] + Vector3(8.0, 0.35, 8.0))
+
+	# Tactical Containers & Crates around Zinzira Bazaar Yard
+	var yard_props := [
+		["res://assets/models/props/container.glb", Vector3(-20.0, 0.0, -54.0), 0.15, 6.2],
+		["res://assets/models/props/container.glb", Vector3(-32.0, 0.0, -64.0), -0.40, 6.2],
+		["res://assets/models/props/container.glb", Vector3(-72.0, 0.0, -68.0), 0.85, 6.2],
+		["res://assets/models/props/airdrop.glb", Vector3(-16.0, 0.0, -28.0), 0.3, 1.8],
+		["res://assets/models/props/crate.glb", Vector3(-28.0, 0.0, 10.0), -0.4, 1.8],
+		["res://assets/models/props/sandbag.glb", Vector3(-14.0, 0.0, 14.0), 0.0, 4.2],
+		["res://assets/models/props/sandbag.glb", Vector3(14.0, 0.0, -14.0), PI * 0.5, 4.2],
+	]
+	for yp in yard_props:
+		_spawn_world_prop(yp[0], yp[1], yp[2], yp[3], true)
+		loot_spawn_points.append(yp[1] + Vector3(2.5, 0.35, 2.5))
+
+	# Parked Bangladeshi CNG Auto-Rickshaws (Tuk-Tuks) along Keraniganj roads!
+	var tuktuks := [
+		[Vector3(-8.5, 0.0, -22.0), 0.15],
+		[Vector3(8.5, 0.0, 26.0), PI - 0.1],
+		[Vector3(-38.0, 0.0, 8.5), PI * 0.5 + 0.2],
+		[Vector3(44.0, 0.0, -8.5), -PI * 0.5 - 0.1],
+	]
+	for tk in tuktuks:
+		_spawn_world_prop("res://assets/models/world/tuktuk.glb", tk[0], tk[1], 3.1, true)
+
+
+func _build_village_keraniganj() -> void:
+	# East & South: Village Huts & Rural Homesteads (Char Keraniganj)
+	var huts := [
+		[Vector3(34.0, 0.0, 22.0), 0.2],
+		[Vector3(56.0, 0.0, 38.0), -0.5],
+		[Vector3(78.0, 0.0, 18.0), 1.4],
+		[Vector3(48.0, 0.0, -56.0), 0.8],
+		[Vector3(84.0, 0.0, -34.0), -1.1],
+		[Vector3(96.0, 0.0, 62.0), 0.3],
+		[Vector3(32.0, 0.0, 74.0), 2.1],
+		[Vector3(-34.0, 0.0, 78.0), -0.4],
+		[Vector3(-78.0, 0.0, 76.0), 0.9],
+	]
+	for h in huts:
+		_spawn_world_prop("res://assets/models/world/village_hut.glb", h[0], h[1], 7.8, true)
+		drop_targets.append(h[0] + Vector3(4.5, 0.0, 4.5))
+		loot_spawn_points.append(h[0] + Vector3(4.5, 0.35, 4.5))
+		loot_spawn_points.append(h[0] + Vector3(-4.0, 0.35, 3.5))
+
+	# Riverbank Crate & Boat-Ghat Loot
+	_spawn_world_prop("res://assets/models/props/airdrop.glb", Vector3(6.0, 0.0, 96.0), 0.5, 1.9, true)
+	_spawn_world_prop("res://assets/models/props/crate.glb", Vector3(-14.0, 0.0, 102.0), -0.3, 1.9, true)
+	loot_spawn_points.append(Vector3(6.0, 0.35, 93.0))
+	loot_spawn_points.append(Vector3(-12.0, 0.35, 99.0))
+
+
+func _build_vegetation_and_grass() -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 20261203
+
+	# Tropical Palm & Leafy Village Trees outside main crossroads
+	var tree_paths := [
+		"res://assets/models/world/palm_tree.glb",
+		"res://assets/models/world/leafy_tree.glb",
+	]
+	var tree_count := 0
+	for _attempt in range(140):
+		if tree_count >= 38:
+			break
+		var tx: float = rng.randf_range(-124.0, 124.0)
+		var tz: float = rng.randf_range(-124.0, 108.0)
+		# Keep roads clear
+		if absf(tx) < 10.5 or absf(tz) < 10.5:
+			continue
+		var t_path: String = tree_paths[tree_count % 2]
+		var target_h: float = rng.randf_range(7.0, 10.5) if (tree_count % 2 == 0) else rng.randf_range(6.5, 9.5)
+		_spawn_tree(t_path, Vector3(tx, 0.0, tz), rng.randf_range(0.0, TAU), target_h)
+		tree_count += 1
+
+	# Scatter 220 crisp 3D Grass Clumps via ONE MultiMeshInstance3D (ultra-fast GPU batching!)
+	var grass_mesh: Mesh = _extract_first_mesh("res://assets/models/world/grass_tuft.glb")
+	if grass_mesh != null:
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.mesh = grass_mesh
+		mm.instance_count = 220
+		for i in 220:
+			var gx: float = rng.randf_range(-125.0, 125.0)
+			var gz: float = rng.randf_range(-125.0, 110.0)
+			if absf(gx) < 7.0 or absf(gz) < 7.0:
+				gx += 14.0
+			var sc: float = rng.randf_range(0.85, 1.75)
+			var basis := Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3.ONE * sc)
+			mm.set_instance_transform(i, Transform3D(basis, Vector3(gx, 0.0, gz)))
+		var mmi := MultiMeshInstance3D.new()
+		mmi.name = "KeraniganjGrassBatch"
+		mmi.multimesh = mm
+		add_child(mmi)
+
+
+func _build_safe_zone_wall() -> void:
+	_zone_wall_mat = StandardMaterial3D.new()
+	_zone_wall_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_zone_wall_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_zone_wall_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_zone_wall_mat.albedo_color = Color(0.16, 0.56, 1.0, 0.24)
+
+	_zone_ring = MeshInstance3D.new()
+	var cyl := CylinderMesh.new()
+	cyl.top_radius = 1.0
+	cyl.bottom_radius = 1.0
+	cyl.height = 42.0
+	cyl.radial_segments = 64
+	cyl.cap_top = false
+	cyl.cap_bottom = false
+	_zone_ring.mesh = cyl
+	_zone_ring.material_override = _zone_wall_mat
+	add_child(_zone_ring)
+	update_zone_visual(Vector2.ZERO, 145.0)
+
+
+func _populate_loot() -> void:
+	var pool := ["ak47", "groza", "ump", "m1887", "kar98k", "deagle", "jharu", "medkit", "armor"]
+	for i in loot_spawn_points.size():
+		var kind: String = pool[i % pool.size()]
+		spawn_loot(kind, loot_spawn_points[i], float(i) * 0.7)
+	# Also sprinkle 6 warmup weapons on Spawn Island for instant pre-match shooting fun!
+	for w_i in 6:
+		var ang: float = float(w_i) * (TAU / 6.0)
+		var pos: Vector3 = WARMUP_CENTER + Vector3(cos(ang) * 7.5, 0.35, sin(ang) * 7.5)
+		spawn_loot(pool[w_i], pos, float(w_i))
+
+
+func spawn_loot(kind: String, pos: Vector3, phase: float = 0.0) -> void:
+	var node := Node3D.new()
+	node.position = pos
+	var col := Color(1.0, 0.78, 0.20)
+	if kind == "medkit":
+		col = Color(0.22, 0.92, 0.42)
+	elif kind == "armor":
+		col = Color(0.28, 0.74, 1.0)
+	elif kind == "jharu":
+		col = Color(0.95, 0.36, 0.24)
+
+	var ring := MeshInstance3D.new()
+	var tor := TorusMesh.new()
+	tor.inner_radius = 0.36
+	tor.outer_radius = 0.44
+	ring.mesh = tor
+	ring.scale.y = 0.2
+	ring.position.y = -0.25
+	var rmat := StandardMaterial3D.new()
+	rmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	rmat.albedo_color = col
+	ring.material_override = rmat
+	node.add_child(ring)
+
+	if HumanoidPoser.GUN_PATHS.has(kind):
+		var g_vis: Node3D = HumanoidPoser.build_normalized_gun(kind)
+		g_vis.scale = Vector3.ONE * 1.15
+		node.add_child(g_vis)
+	else:
+		var box := MeshInstance3D.new()
+		var bm := BoxMesh.new()
+		bm.size = Vector3(0.42, 0.28, 0.34)
+		box.mesh = bm
+		var bmat := _mat(col, 0.42, 0.2)
+		box.material_override = bmat
+		node.add_child(box)
+
+	add_child(node)
+	loot_items.append({"kind": kind, "pos": pos, "node": node, "active": true, "base_y": pos.y, "phase": phase})
+
+
+func _spawn_tree(path: String, pos: Vector3, yaw: float, target_h: float) -> void:
+	var holder := _spawn_world_glb_holder(path, pos, yaw, target_h)
+	if holder == null:
+		return
+	var sb := StaticBody3D.new()
+	var cs := CollisionShape3D.new()
+	var cyl := CylinderShape3D.new()
+	cyl.radius = 0.38
+	cyl.height = 3.5
+	cs.shape = cyl
+	cs.position = Vector3(0.0, 1.75, 0.0)
+	sb.add_child(cs)
+	holder.add_child(sb)
+
+
+func _spawn_world_prop(path: String, pos: Vector3, yaw: float, target_max_dim: float, add_collider: bool) -> void:
+	var inst: Node3D = _load_world_glb(path, target_max_dim, false)
+	if inst == null:
+		return
+	var holder := Node3D.new()
+	holder.position = pos
+	holder.rotation.y = yaw
+	holder.add_child(inst)
+	add_child(holder)
+	if add_collider:
+		var res: Dictionary = HumanoidPoser.compute_aabb(inst, Transform3D.IDENTITY)
+		if bool(res.get("ok", false)):
+			var box: AABB = res["box"] as AABB
+			var sb := StaticBody3D.new()
+			var cs := CollisionShape3D.new()
+			var bshape := BoxShape3D.new()
+			bshape.size = Vector3(maxf(0.5, box.size.x * 0.92), maxf(0.5, box.size.y), maxf(0.5, box.size.z * 0.92))
+			cs.shape = bshape
+			cs.position = box.position + box.size * 0.5
+			sb.add_child(cs)
+			holder.add_child(sb)
+
+
+func _spawn_world_glb_holder(path: String, pos: Vector3, yaw: float, target_max_dim: float) -> Node3D:
+	var inst: Node3D = _load_world_glb(path, target_max_dim, false)
+	if inst == null:
+		return null
+	var holder := Node3D.new()
+	holder.position = pos
+	holder.rotation.y = yaw
+	holder.add_child(inst)
+	add_child(holder)
+	return holder
+
+
+func _load_world_glb(path: String, target_max_dim: float, keep_anims: bool) -> Node3D:
+	if not _cache.has(path):
+		if not ResourceLoader.exists(path):
+			return null
+		_cache[path] = load(path)
+	var packed: Resource = _cache[path]
+	if not (packed is PackedScene):
+		return null
+	var node: Node = (packed as PackedScene).instantiate()
+	if not (node is Node3D):
+		node.queue_free()
+		return null
+	var root := node as Node3D
+	if not keep_anims:
+		HumanoidPoser.stop_all_animations(root)
+	var res: Dictionary = HumanoidPoser.compute_aabb(root, Transform3D.IDENTITY)
+	if bool(res.get("ok", false)):
+		var box: AABB = res["box"] as AABB
+		var md: float = maxf(0.05, maxf(box.size.x, maxf(box.size.y, box.size.z)))
+		var s: float = target_max_dim / md
+		root.scale = Vector3.ONE * s
+		root.position = Vector3(-(box.position.x + box.size.x * 0.5) * s, -box.position.y * s, -(box.position.z + box.size.z * 0.5) * s)
+	return root
+
+
+func _extract_first_mesh(path: String) -> Mesh:
+	if not ResourceLoader.exists(path):
+		return null
+	var packed: Resource = load(path)
+	if not (packed is PackedScene):
+		return null
+	var root: Node = (packed as PackedScene).instantiate()
+	var found: Mesh = _find_mesh_recursive(root)
+	root.queue_free()
+	return found
+
+
+func _find_mesh_recursive(n: Node) -> Mesh:
+	if n is MeshInstance3D and (n as MeshInstance3D).mesh != null:
+		return (n as MeshInstance3D).mesh
+	for c in n.get_children():
+		var m: Mesh = _find_mesh_recursive(c)
+		if m != null:
+			return m
+	return null
+
+
+func _make_static_box(pos: Vector3, sz: Vector3, mat: Material) -> void:
+	var sb := StaticBody3D.new()
+	sb.position = pos
+	var cs := CollisionShape3D.new()
+	var b := BoxShape3D.new()
+	b.size = sz
+	cs.shape = b
+	sb.add_child(cs)
+	var mi := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = sz
+	mi.mesh = bm
+	mi.material_override = mat
+	sb.add_child(mi)
+	add_child(sb)
+
+
+func _make_visual_box(pos: Vector3, sz: Vector3, mat: Material) -> void:
+	var mi := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = sz
+	mi.mesh = bm
+	mi.position = pos
+	mi.material_override = mat
+	add_child(mi)
+
+
+func _make_invisible_wall(pos: Vector3, sz: Vector3) -> void:
+	var sb := StaticBody3D.new()
+	sb.position = pos
+	var cs := CollisionShape3D.new()
+	var b := BoxShape3D.new()
+	b.size = sz
+	cs.shape = b
+	sb.add_child(cs)
+	add_child(sb)
+
+
+func _make_tarmac_tex() -> ImageTexture:
+	var w := 128
+	var h := 128
+	var d := PackedByteArray()
+	d.resize(w * h * 4)
+	for y in h:
+		for x in w:
+			var n: float = float(((x * 374761393 + y * 668265263) & 0xFF)) / 255.0
+			var seam: int = -18 if (x < 3 or y < 3) else 0
+			var c: int = clampi(int(64 + n * 24) + seam, 24, 120)
+			var i: int = (y * w + x) * 4
+			d[i] = c; d[i + 1] = c + 2; d[i + 2] = c + 6; d[i + 3] = 255
+	var img := Image.create_from_data(w, h, false, Image.FORMAT_RGBA8, d)
+	img.generate_mipmaps()
+	return ImageTexture.create_from_image(img)
+
+
+func _make_keraniganj_ground_tex() -> ImageTexture:
+	var w := 128
+	var h := 128
+	var d := PackedByteArray()
+	d.resize(w * h * 4)
+	for y in h:
+		for x in w:
+			var n: float = float((((x * 73856093) ^ (y * 19349663)) & 0xFF)) / 255.0
+			var patch: float = 0.5 + 0.5 * sin(float(x) * 0.14) * cos(float(y) * 0.14)
+			var i: int = (y * w + x) * 4
+			d[i] = clampi(int(64 + patch * 36 + n * 16), 30, 140)
+			d[i + 1] = clampi(int(108 + (1.0 - patch) * 28 + n * 18), 60, 175)
+			d[i + 2] = clampi(int(48 + patch * 14 + n * 10), 25, 95)
+			d[i + 3] = 255
+	var img := Image.create_from_data(w, h, false, Image.FORMAT_RGBA8, d)
+	img.generate_mipmaps()
+	return ImageTexture.create_from_image(img)
+
+
+func _mat(col: Color, rough: float, metal: float) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.albedo_color = col
+	m.roughness = rough
+	m.metallic = metal
+	return m
