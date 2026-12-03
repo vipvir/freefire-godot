@@ -2,6 +2,7 @@ class_name HumanoidPoser
 extends RefCounted
 
 const GUN_PATHS := {
+	"knife": "res://assets/models/guns/knife.glb",
 	"jharu": "res://assets/models/guns/jharu.glb",
 	"ak47": "res://assets/models/guns/ak47.glb",
 	"ump": "res://assets/models/guns/ump.glb",
@@ -13,6 +14,8 @@ const GUN_PATHS := {
 
 # Target length, stock overhang behind right hand, grip vertical offset, left-hand foregrip distance
 const GUN_SPECS := {
+	"fists": {"len": 0.0, "back": 0.0, "grip_y": 0.0, "fore_dist": 0.0, "melee": true},
+	"knife": {"len": 0.36, "back": 0.09, "grip_y": 0.0, "fore_dist": 0.0, "center_y": true},
 	"jharu": {"len": 1.06, "back": 0.34, "grip_y": 0.0, "fore_dist": 0.0, "center_y": true},
 	"ak47": {"len": 0.72, "back": 0.22, "grip_y": 0.02, "fore_dist": 0.26},
 	"ump": {"len": 0.56, "back": 0.16, "grip_y": 0.01, "fore_dist": 0.22},
@@ -385,10 +388,30 @@ static func pose_lobby_hero(
 	var spec: Dictionary = GUN_SPECS.get(weapon_id, {"fore_dist": 0.25})
 	var fore_dist: float = float(spec["fore_dist"])
 	var is_jharu: bool = weapon_id == "jharu"
-	var is_pistol: bool = fore_dist < 0.05 and not is_jharu
+	var is_knife: bool = weapon_id == "knife"
+	var is_fists: bool = weapon_id == "fists"
+	var is_pistol: bool = fore_dist < 0.05 and not is_jharu and not is_knife and not is_fists
 
 	var gun_dir: Vector3
-	if is_jharu:
+	if is_fists:
+		# Boxing / Martial Arts Idle Stance
+		gun_dir = (fwd * 0.8 + Vector3.UP * 0.4).normalized()
+		if r_arm >= 0 and r_fore >= 0 and r_hand >= 0:
+			aim_bone_world(skel, r_arm, r_fore, (Vector3.DOWN * 0.68 + char_right * 0.25 + fwd * 0.32).normalized())
+			aim_bone_world(skel, r_fore, r_hand, (fwd * 0.55 + Vector3.UP * (0.72 + sway * 1.4) + char_left * 0.22).normalized())
+		if l_arm >= 0 and l_fore >= 0 and l_hand >= 0:
+			aim_bone_world(skel, l_arm, l_fore, (Vector3.DOWN * 0.62 + char_left * 0.26 + fwd * 0.36).normalized())
+			aim_bone_world(skel, l_fore, l_hand, (fwd * 0.62 + Vector3.UP * (0.68 - sway * 1.2) + char_right * 0.20).normalized())
+	elif is_knife:
+		# Tactical Commando Knife Stance
+		gun_dir = (fwd * 0.65 + Vector3.UP * (0.62 + sway * 1.2) + char_right * 0.34).normalized()
+		if r_arm >= 0 and r_fore >= 0 and r_hand >= 0:
+			aim_bone_world(skel, r_arm, r_fore, (Vector3.DOWN * 0.72 + char_right * 0.30 + fwd * 0.28).normalized())
+			aim_bone_world(skel, r_fore, r_hand, (fwd * 0.60 + Vector3.UP * (0.68 + sway * 1.4) + char_left * 0.14).normalized())
+		if l_arm >= 0 and l_fore >= 0 and l_hand >= 0:
+			aim_bone_world(skel, l_arm, l_fore, (Vector3.DOWN * 0.72 + char_left * (0.32 - shift * 0.03) + fwd * 0.20).normalized())
+			aim_bone_world(skel, l_fore, l_hand, (fwd * 0.52 + Vector3.UP * 0.58 + char_right * 0.24).normalized())
+	elif is_jharu:
 		# Proud Free Fire Hero Melee Stance: Jharu held confidently with breathing heft & hip pose
 		gun_dir = (Vector3.UP * (0.85 + sway * 0.8) + char_right * (0.42 + inspect * 0.05) + fwd * (0.22 + breath * 0.04)).normalized()
 		if r_arm >= 0 and r_fore >= 0 and r_hand >= 0:
@@ -426,7 +449,7 @@ static func pose_lobby_hero(
 		gun_socket.look_at(gun_socket.global_position - gun_dir, up_v)
 
 	# Solve Left Arm directly toward the gun's REAL foregrip world position so hand grips barrel/handguard!
-	if not is_pistol and not is_jharu and l_arm >= 0 and l_fore >= 0 and l_hand >= 0:
+	if not is_pistol and not is_jharu and not is_knife and not is_fists and l_arm >= 0 and l_fore >= 0 and l_hand >= 0:
 		skel.force_update_all_bone_transforms()
 		var foregrip_world: Vector3 = grip_world + gun_dir * fore_dist + Vector3(0.0, 0.01, 0.0)
 		var l_shoulder_w: Vector3 = skel.to_global(skel.get_bone_global_pose(l_arm).origin)
@@ -549,11 +572,33 @@ static func pose_combat_character(
 	var spec: Dictionary = GUN_SPECS.get(weapon_id, {"fore_dist": 0.25})
 	var fore_dist: float = float(spec["fore_dist"])
 	var is_jharu: bool = weapon_id == "jharu"
-	var is_pistol: bool = fore_dist < 0.05 and not is_jharu
+	var is_knife: bool = weapon_id == "knife"
+	var is_fists: bool = weapon_id == "fists"
+	var is_pistol: bool = fore_dist < 0.05 and not is_jharu and not is_knife and not is_fists
 	var kick: float = fire_pulse * 0.18
 
 	var gun_dir: Vector3
-	if is_jharu:
+	if is_fists:
+		# Boxing guard + explosive punch jab when fire_pulse > 0
+		var punch: float = sin(fire_pulse * PI) * 1.2
+		gun_dir = (fwd * (0.85 + punch * 0.3) + Vector3.UP * 0.25).normalized()
+		if r_arm >= 0 and r_fore >= 0 and r_hand >= 0:
+			aim_bone_world(skel, r_arm, r_fore, (Vector3.DOWN * (0.55 - punch * 0.5) + char_right * 0.22 + fwd * (0.35 + punch * 0.85)).normalized())
+			aim_bone_world(skel, r_fore, r_hand, (fwd * (0.62 + punch * 0.65) + Vector3.UP * (0.65 - punch * 0.45) + char_left * 0.16).normalized())
+		if l_arm >= 0 and l_fore >= 0 and l_hand >= 0:
+			aim_bone_world(skel, l_arm, l_fore, (Vector3.DOWN * 0.58 + char_left * 0.24 + fwd * (0.38 - stride * 0.25)).normalized())
+			aim_bone_world(skel, l_fore, l_hand, (fwd * 0.64 + Vector3.UP * 0.62 + char_right * 0.18).normalized())
+	elif is_knife:
+		# Tactical rapid forward slash
+		var slash: float = sin(fire_pulse * PI) * 1.25
+		gun_dir = (fwd * (0.68 + slash * 0.65) + Vector3.UP * (0.55 - slash * 0.55) + char_right * (0.28 - slash * 0.65)).normalized()
+		if r_arm >= 0 and r_fore >= 0 and r_hand >= 0:
+			aim_bone_world(skel, r_arm, r_fore, (Vector3.DOWN * 0.58 + char_right * (0.25 - slash * 0.38) + fwd * (0.42 + slash * 0.52)).normalized())
+			aim_bone_world(skel, r_fore, r_hand, (fwd * (0.72 + slash * 0.4) + Vector3.UP * (0.48 - slash * 0.38) + char_left * (0.1 + slash * 0.2)).normalized())
+		if l_arm >= 0 and l_fore >= 0 and l_hand >= 0:
+			aim_bone_world(skel, l_arm, l_fore, (Vector3.DOWN * 0.72 + char_left * 0.30 + fwd * (0.18 - stride * 0.35)).normalized())
+			aim_bone_world(skel, l_fore, l_hand, (fwd * 0.48 + Vector3.UP * 0.50 + char_right * 0.22).normalized())
+	elif is_jharu:
 		var swing: float = sin(fire_pulse * PI) * 1.15
 		gun_dir = (Vector3.UP * (0.72 - swing * 0.65) + fwd * (0.45 + swing * 0.65) + char_right * (0.38 - swing * 0.55)).normalized()
 		if r_arm >= 0 and r_fore >= 0 and r_hand >= 0:
@@ -588,7 +633,7 @@ static func pose_combat_character(
 		var up_v: Vector3 = Vector3.FORWARD if absf(gun_dir.dot(Vector3.UP)) > 0.98 else Vector3.UP
 		gun_socket.look_at(gun_socket.global_position - gun_dir, up_v)
 
-	if not is_pistol and not is_jharu and l_arm >= 0 and l_fore >= 0 and l_hand >= 0:
+	if not is_pistol and not is_jharu and not is_knife and not is_fists and l_arm >= 0 and l_fore >= 0 and l_hand >= 0:
 		skel.force_update_all_bone_transforms()
 		var foregrip_world: Vector3 = grip_world + gun_dir * fore_dist
 		var l_shoulder_w: Vector3 = skel.to_global(skel.get_bone_global_pose(l_arm).origin)

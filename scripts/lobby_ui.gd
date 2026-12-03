@@ -8,6 +8,7 @@ signal mode_selected(mode_id: String)
 signal zoom_toggled()
 signal start_pressed()
 signal stage_dragged(dx: float)
+signal settings_applied()
 
 const CHARACTERS := [
 	{"id": "jorina", "name": "JORINA", "tag": "Keraniganj Heroine", "skill": "URBAN DASH: +15% Sprint Speed & Fast Reload"},
@@ -19,6 +20,8 @@ const CHARACTERS := [
 
 const WEAPONS := [
 	{"id": "jharu", "name": "DESI JHARU", "cls": "MELEE SIGNATURE", "dmg": 99, "rate": 78, "rng": 22},
+	{"id": "knife", "name": "COMBAT KNIFE", "cls": "MELEE BLADE", "dmg": 84, "rate": 90, "rng": 18},
+	{"id": "fists", "name": "BARE HANDS", "cls": "MARTIAL FISTS", "dmg": 62, "rate": 92, "rng": 14},
 	{"id": "ak47", "name": "AK47", "cls": "ASSAULT RIFLE", "dmg": 78, "rate": 64, "rng": 76},
 	{"id": "groza", "name": "GROZA", "cls": "ASSAULT RIFLE", "dmg": 82, "rate": 72, "rng": 80},
 	{"id": "ump", "name": "UMP", "cls": "SMG", "dmg": 54, "rate": 86, "rng": 52},
@@ -59,12 +62,16 @@ var _current_mode: String = "br_keraniganj"
 var _drag_touch_id: int = -1
 var _mouse_down: bool = false
 var _interactive_blocks: Array[Control] = []
+var _settings_overlay: SettingsOverlay = null
 
 
 func _ready() -> void:
 	layer = 5
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	_build_ui()
+	_settings_overlay = SettingsOverlay.new()
+	_settings_overlay.settings_changed.connect(func() -> void: settings_applied.emit())
+	add_child(_settings_overlay)
 
 
 func _process(delta: float) -> void:
@@ -75,6 +82,10 @@ func _process(delta: float) -> void:
 
 
 func _input(event: InputEvent) -> void:
+	if _settings_overlay != null and _settings_overlay.visible:
+		_drag_touch_id = -1
+		_mouse_down = false
+		return
 	if event is InputEventScreenTouch:
 		var t := event as InputEventScreenTouch
 		if t.pressed:
@@ -109,6 +120,11 @@ func _is_over_ui(pos: Vector2) -> bool:
 		if ctrl != null and ctrl.visible and ctrl.get_global_rect().has_point(pos):
 			return true
 	return false
+
+
+func _open_settings_modal() -> void:
+	if _settings_overlay != null:
+		_settings_overlay.open_settings("sound")
 
 
 func _open_drawer(kind: String) -> void:
@@ -265,10 +281,23 @@ func _build_ui() -> void:
 	tr_bar.add_child(_make_currency_pill("12,450", Color(1.0, 0.78, 0.20), false))
 	tr_bar.add_child(_make_currency_pill("350", Color(0.32, 0.86, 1.0), true))
 
-	for icon_lbl in ["MAIL", "FRIENDS", "GEAR"]:
-		var b := _SlantedButton.new(icon_lbl, Color(0.06, 0.10, 0.17, 0.90), Color(0.42, 0.56, 0.76, 0.75), Color.WHITE, 14, 8.0)
-		b.custom_minimum_size = Vector2(84, 46)
-		b.pressed.connect(func() -> void: show_toast("%s opened" % icon_lbl))
+	for icon_lbl in ["MAIL", "FRIENDS", "SETTINGS"]:
+		var is_set: bool = icon_lbl == "SETTINGS"
+		var b := _SlantedButton.new(
+			icon_lbl,
+			Color(0.92, 0.56, 0.12, 0.96) if is_set else Color(0.06, 0.10, 0.17, 0.90),
+			Color(1.0, 0.88, 0.42) if is_set else Color(0.42, 0.56, 0.76, 0.75),
+			Color(0.06, 0.08, 0.12) if is_set else Color.WHITE,
+			14,
+			8.0
+		)
+		b.custom_minimum_size = Vector2(106 if is_set else 84, 46)
+		b.pressed.connect(func() -> void:
+			if is_set:
+				_open_settings_modal()
+			else:
+				show_toast("%s opened" % icon_lbl)
+		)
 		tr_bar.add_child(b)
 
 	# 3. Left Free Fire Navigation Rail with Icon Badges

@@ -34,10 +34,7 @@ var _time: float = 0.0
 
 
 func _ready() -> void:
-	var vp: Viewport = get_viewport()
-	if vp != null:
-		vp.msaa_3d = Viewport.MSAA_4X
-		vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA
+	GameState.apply_graphics_and_audio(get_viewport())
 
 	_stage = LobbyStage.new()
 	add_child(_stage)
@@ -117,6 +114,9 @@ func _connect_ui() -> void:
 		GameState.selected_weapon = _current_weapon
 		GameState.vault_style_idx = _current_vault_idx
 		get_tree().change_scene_to_file("res://scenes/keraniganj_match.tscn")
+	)
+	_ui.settings_applied.connect(func() -> void:
+		GameState.apply_graphics_and_audio(get_viewport())
 	)
 
 

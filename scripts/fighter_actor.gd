@@ -7,14 +7,18 @@ signal shot_fired(shooter: FighterActor, origin: Vector3, hit_pos: Vector3, did_
 enum Phase { WARMUP, PLANE, SKYDIVE, PARACHUTE, GROUND, DEAD }
 
 const WEAPON_STATS := {
-	"jharu": {"name": "DESI JHARU", "dmg": 48.0, "cd": 0.45, "rng": 3.5, "mag": 999, "spread": 0.02, "melee": true, "pellets": 1},
-	"ak47": {"name": "AK47", "dmg": 24.0, "cd": 0.14, "rng": 75.0, "spread": 0.026, "mag": 30, "melee": false, "pellets": 1},
-	"groza": {"name": "GROZA", "dmg": 26.0, "cd": 0.12, "rng": 80.0, "spread": 0.020, "mag": 32, "melee": false, "pellets": 1},
-	"ump": {"name": "UMP", "dmg": 17.0, "cd": 0.095, "rng": 52.0, "spread": 0.032, "mag": 28, "melee": false, "pellets": 1},
-	"m1887": {"name": "M1887", "dmg": 20.0, "cd": 0.68, "rng": 24.0, "spread": 0.085, "mag": 2, "melee": false, "pellets": 5},
-	"kar98k": {"name": "KAR98K", "dmg": 78.0, "cd": 1.10, "rng": 120.0, "spread": 0.005, "mag": 5, "melee": false, "pellets": 1},
-	"deagle": {"name": "DESERT EAGLE", "dmg": 38.0, "cd": 0.34, "rng": 48.0, "spread": 0.018, "mag": 7, "melee": false, "pellets": 1},
+	"fists": {"name": "BARE HANDS", "dmg": 28.0, "cd": 0.36, "rng": 2.7, "mag": 999, "spread": 0.0, "melee": true, "pellets": 1, "sfx": "fist"},
+	"knife": {"name": "COMBAT KNIFE", "dmg": 44.0, "cd": 0.32, "rng": 3.1, "mag": 999, "spread": 0.0, "melee": true, "pellets": 1, "sfx": "knife"},
+	"jharu": {"name": "DESI JHARU", "dmg": 52.0, "cd": 0.44, "rng": 3.5, "mag": 999, "spread": 0.02, "melee": true, "pellets": 1, "sfx": "jharu"},
+	"ak47": {"name": "AK47", "dmg": 24.0, "cd": 0.14, "rng": 75.0, "spread": 0.026, "mag": 30, "melee": false, "pellets": 1, "sfx": "gun"},
+	"groza": {"name": "GROZA", "dmg": 26.0, "cd": 0.12, "rng": 80.0, "spread": 0.020, "mag": 32, "melee": false, "pellets": 1, "sfx": "gun"},
+	"ump": {"name": "UMP", "dmg": 17.0, "cd": 0.095, "rng": 52.0, "spread": 0.032, "mag": 28, "melee": false, "pellets": 1, "sfx": "gun"},
+	"m1887": {"name": "M1887", "dmg": 20.0, "cd": 0.68, "rng": 24.0, "spread": 0.085, "mag": 2, "melee": false, "pellets": 5, "sfx": "gun"},
+	"kar98k": {"name": "KAR98K", "dmg": 78.0, "cd": 1.10, "rng": 120.0, "spread": 0.005, "mag": 5, "melee": false, "pellets": 1, "sfx": "gun"},
+	"deagle": {"name": "DESERT EAGLE", "dmg": 38.0, "cd": 0.34, "rng": 48.0, "spread": 0.018, "mag": 7, "melee": false, "pellets": 1, "sfx": "gun"},
 }
+
+const MELEE_CYCLE := ["fists", "knife", "jharu"]
 
 const CHAR_PATHS := {
 	"jorina": "res://assets/models/characters/jorina.glb",
@@ -36,11 +40,18 @@ var hp: float = 100.0
 var max_hp: float = 100.0
 var armor: float = 0.0
 var medkits: int = 2
+var bombs: int = 2
+var shields: int = 2
+var bomb_cd: float = 0.0
+var shield_cd: float = 0.0
 var kills: int = 0
 
-var weapon_id: String = "ak47"
-var backup_weapon_id: String = "jharu"
-var ammo_in_mag: int = 30
+var weapon_id: String = "fists"
+var primary_gun: String = ""
+var secondary_gun: String = ""
+var melee_weapon_id: String = "fists"
+var backup_weapon_id: String = "fists"
+var ammo_in_mag: int = 0
 var reserve_ammo: int = 120
 var fire_cd: float = 0.0
 var reload_timer: float = 0.0
@@ -72,8 +83,18 @@ func setup(p_id: int, p_name: String, p_is_player: bool, p_char_id: String, p_we
 	actor_name = p_name
 	is_player = p_is_player
 	char_id = p_char_id
-	weapon_id = p_weapon
-	backup_weapon_id = "jharu" if p_weapon != "jharu" else "ak47"
+	if p_weapon in MELEE_CYCLE:
+		melee_weapon_id = p_weapon
+		primary_gun = ""
+		secondary_gun = ""
+		weapon_id = p_weapon
+		backup_weapon_id = "knife" if p_weapon != "knife" else "jharu"
+	else:
+		primary_gun = p_weapon
+		secondary_gun = "deagle" if p_weapon != "deagle" else "ump"
+		melee_weapon_id = "knife"
+		weapon_id = p_weapon
+		backup_weapon_id = melee_weapon_id
 	anim_time = float(p_id) * 0.37
 
 	# Capsule collider for character controller
@@ -167,10 +188,70 @@ func equip_weapon(w_id: String) -> void:
 		_gun_socket.add_child(_gun_node)
 
 
+func prepare_drop_loadout(lobby_weapon: String) -> void:
+	# Drop like real BR: unarmed/melee by default (hands/knife/jharu) + pick up guns on map!
+	primary_gun = ""
+	secondary_gun = ""
+	reserve_ammo = 0
+	melee_weapon_id = lobby_weapon if lobby_weapon in MELEE_CYCLE else "fists"
+	bombs = maxi(bombs, 2)
+	shields = maxi(shields, 2)
+	equip_weapon(melee_weapon_id)
+	backup_weapon_id = "knife" if melee_weapon_id != "knife" else "jharu"
+
+
+func has_any_gun() -> bool:
+	return primary_gun != "" or secondary_gun != ""
+
+
 func switch_weapon() -> void:
-	var tmp: String = weapon_id
-	equip_weapon(backup_weapon_id)
-	backup_weapon_id = tmp
+	var slots: Array[String] = []
+	if primary_gun != "":
+		slots.append(primary_gun)
+	if secondary_gun != "" and secondary_gun != primary_gun:
+		slots.append(secondary_gun)
+	if slots.is_empty():
+		# No gun equipped: cycle seamlessly between Hands (fists), Knife, and Jharu!
+		var idx: int = MELEE_CYCLE.find(weapon_id)
+		var next_melee: String = MELEE_CYCLE[(idx + 1) % MELEE_CYCLE.size()]
+		melee_weapon_id = next_melee
+		backup_weapon_id = MELEE_CYCLE[(idx + 2) % MELEE_CYCLE.size()]
+		equip_weapon(next_melee)
+		return
+	slots.append(melee_weapon_id)
+	var cur_i: int = slots.find(weapon_id)
+	var next_i: int = (cur_i + 1) % slots.size()
+	var prev_w: String = weapon_id
+	equip_weapon(slots[next_i])
+	backup_weapon_id = prev_w
+
+
+func pickup_weapon(w_id: String) -> String:
+	if not WEAPON_STATS.has(w_id):
+		return ""
+	if w_id in MELEE_CYCLE:
+		melee_weapon_id = w_id
+		if not has_any_gun() or (weapon_id in MELEE_CYCLE):
+			equip_weapon(w_id)
+		return str(WEAPON_STATS[w_id]["name"])
+	if w_id == primary_gun or w_id == secondary_gun:
+		reserve_ammo += 40
+		return "%s +40 AMMO" % str(WEAPON_STATS[w_id]["name"])
+	if primary_gun == "":
+		primary_gun = w_id
+		equip_weapon(w_id)
+	elif secondary_gun == "":
+		secondary_gun = w_id
+		equip_weapon(w_id)
+	else:
+		if weapon_id == secondary_gun:
+			secondary_gun = w_id
+		else:
+			primary_gun = w_id
+		equip_weapon(w_id)
+	reserve_ammo += 60
+	backup_weapon_id = melee_weapon_id if secondary_gun == "" else secondary_gun
+	return str(WEAPON_STATS[w_id]["name"])
 
 
 func start_reload() -> void:
@@ -206,6 +287,10 @@ func step_fighter(delta: float, move_input: Vector2, want_jump: bool, want_fire:
 	anim_time += delta
 	if fire_cd > 0.0:
 		fire_cd = maxf(0.0, fire_cd - delta)
+	if bomb_cd > 0.0:
+		bomb_cd = maxf(0.0, bomb_cd - delta)
+	if shield_cd > 0.0:
+		shield_cd = maxf(0.0, shield_cd - delta)
 	if fire_pulse > 0.0:
 		fire_pulse = maxf(0.0, fire_pulse - delta * 4.5)
 	if reload_timer > 0.0:
@@ -295,14 +380,22 @@ func _perform_fire(space_state: PhysicsDirectSpaceState3D, all_actors: Array) ->
 	var is_melee: bool = bool(st["melee"])
 	if not is_melee:
 		if ammo_in_mag <= 0:
-			start_reload()
-			return
-		ammo_in_mag -= 1
-		if ammo_in_mag <= 0:
-			start_reload()
+			if reserve_ammo > 0:
+				start_reload()
+				return
+			# Out of gun ammo -> automatically fight with hands / knife / jharu!
+			equip_weapon(melee_weapon_id)
+			st = WEAPON_STATS[weapon_id]
+			is_melee = true
+		else:
+			ammo_in_mag -= 1
+			if ammo_in_mag <= 0 and reserve_ammo > 0:
+				start_reload()
 
 	fire_cd = float(st["cd"])
 	fire_pulse = 1.0
+	if is_player:
+		GameState.play_sfx(self, str(st.get("sfx", "gun")))
 
 	var muzzle: Vector3 = global_position + Vector3(0.0, 1.38, 0.0)
 	var aim_dir: Vector3 = Vector3(sin(yaw) * cos(aim_pitch), sin(aim_pitch), cos(yaw) * cos(aim_pitch)).normalized()

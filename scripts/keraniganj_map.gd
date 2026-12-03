@@ -302,15 +302,16 @@ func _build_safe_zone_wall() -> void:
 
 
 func _populate_loot() -> void:
-	var pool := ["ak47", "groza", "ump", "m1887", "kar98k", "deagle", "jharu", "medkit", "armor"]
+	var pool := ["ak47", "groza", "ump", "m1887", "kar98k", "deagle", "knife", "jharu", "bomb", "shield", "medkit", "armor"]
 	for i in loot_spawn_points.size():
 		var kind: String = pool[i % pool.size()]
 		spawn_loot(kind, loot_spawn_points[i], float(i) * 0.7)
-	# Also sprinkle 6 warmup weapons on Spawn Island for instant pre-match shooting fun!
-	for w_i in 6:
-		var ang: float = float(w_i) * (TAU / 6.0)
+	# Also sprinkle 8 warmup weapons & tactical items on Spawn Island!
+	var warmup_pool := ["ak47", "ump", "m1887", "knife", "jharu", "deagle", "bomb", "shield"]
+	for w_i in warmup_pool.size():
+		var ang: float = float(w_i) * (TAU / float(warmup_pool.size()))
 		var pos: Vector3 = WARMUP_CENTER + Vector3(cos(ang) * 7.5, 0.35, sin(ang) * 7.5)
-		spawn_loot(pool[w_i], pos, float(w_i))
+		spawn_loot(warmup_pool[w_i], pos, float(w_i))
 
 
 func spawn_loot(kind: String, pos: Vector3, phase: float = 0.0) -> void:
@@ -322,7 +323,13 @@ func spawn_loot(kind: String, pos: Vector3, phase: float = 0.0) -> void:
 	elif kind == "armor":
 		col = Color(0.28, 0.74, 1.0)
 	elif kind == "jharu":
-		col = Color(0.95, 0.36, 0.24)
+		col = Color(0.95, 0.44, 0.22)
+	elif kind == "knife":
+		col = Color(0.78, 0.86, 0.95)
+	elif kind == "bomb":
+		col = Color(1.0, 0.42, 0.14)
+	elif kind == "shield":
+		col = Color(0.18, 0.88, 1.0)
 
 	var ring := MeshInstance3D.new()
 	var tor := TorusMesh.new()
@@ -341,6 +348,25 @@ func spawn_loot(kind: String, pos: Vector3, phase: float = 0.0) -> void:
 		var g_vis: Node3D = HumanoidPoser.build_normalized_gun(kind)
 		g_vis.scale = Vector3.ONE * 1.15
 		node.add_child(g_vis)
+	elif kind == "bomb":
+		var orb := MeshInstance3D.new()
+		var sm := SphereMesh.new()
+		sm.radius = 0.19
+		sm.height = 0.36
+		orb.mesh = sm
+		orb.material_override = _mat(Color(0.24, 0.34, 0.18), 0.35, 0.25)
+		node.add_child(orb)
+	elif kind == "shield":
+		var wall := MeshInstance3D.new()
+		var bm := BoxMesh.new()
+		bm.size = Vector3(0.42, 0.34, 0.10)
+		wall.mesh = bm
+		var smat := _mat(Color(0.22, 0.86, 1.0), 0.2, 0.15)
+		smat.emission_enabled = true
+		smat.emission = Color(0.12, 0.68, 0.95)
+		smat.emission_energy_multiplier = 0.8
+		wall.material_override = smat
+		node.add_child(wall)
 	else:
 		var box := MeshInstance3D.new()
 		var bm := BoxMesh.new()
