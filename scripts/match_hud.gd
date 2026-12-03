@@ -163,6 +163,9 @@ func _input(event: InputEvent) -> void:
 		var d := event as InputEventScreenDrag
 		if d.index == _joy_touch_id:
 			_update_joystick(d.position)
+		elif d.index == _fire_touch_id:
+			# Free Fire Drag-Fire: swiping up/down/sideways while holding FIRE moves aim & bullets!
+			look_delta += d.relative * 1.15
 		elif d.index == _look_touch_id:
 			look_delta += d.relative
 
@@ -183,7 +186,7 @@ func _input(event: InputEvent) -> void:
 		elif mb.button_index == MOUSE_BUTTON_RIGHT and mb.device != -1:
 			_mouse_look = mb.pressed
 
-	elif event is InputEventMouseMotion and _mouse_look and event.device != -1:
+	elif event is InputEventMouseMotion and (_mouse_look or _fire_mouse_held) and event.device != -1:
 		var mm := event as InputEventMouseMotion
 		look_delta += mm.relative
 

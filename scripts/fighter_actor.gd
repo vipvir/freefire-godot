@@ -57,6 +57,9 @@ var reload_timer: float = 0.0
 var fire_pulse: float = 0.0
 var aim_pitch: float = 0.0
 var yaw: float = 0.0
+var aim_world_target: Vector3 = Vector3.ZERO
+var has_aim_target: bool = false
+var spawn_protect_t: float = 0.0
 
 var anim_time: float = 0.0
 var eject_delay: float = 2.0
@@ -65,6 +68,12 @@ var bot_strafe_dir: float = 1.0
 var bot_think_t: float = 0.0
 var bot_goal: Vector3 = Vector3.ZERO
 var bot_jump_t: float = 1.5
+var bot_target: FighterActor = null
+var bot_react_t: float = 0.0
+var bot_burst_shots: int = 0
+var bot_pause_t: float = 0.0
+var bot_aim_yaw: float = 0.0
+var bot_miss_bias := Vector2.ZERO
 
 var _pivot: Node3D = null
 var _model_root: Node3D = null
@@ -83,7 +92,7 @@ func setup(p_id: int, p_name: String, p_is_player: bool, p_char_id: String, p_we
 	char_id = p_char_id
 	katana_style_id = p_katana if ArmoryDB.weapons().has(p_katana) else "katana_0"
 	active_bomb = p_bomb if p_bomb in ["bomb_frag", "bomb_acid", "bomb_flash", "bomb_smoke"] else "bomb_frag"
-	max_hp = ArmoryDB.MAX_HP
+	max_hp = ArmoryDB.MAX_HP if is_player else 140.0
 	hp = max_hp
 
 	var st: Dictionary = ArmoryDB.get_weapon(p_weapon)
@@ -337,6 +346,10 @@ func set_phase(new_phase: Phase) -> void:
 	phase = new_phase
 	visible = (new_phase != Phase.PLANE and new_phase != Phase.DEAD)
 	collision_layer = 1 if visible else 0
+	if new_phase == Phase.GROUND:
+		spawn_protect_t = 4.5 if is_player else 1.2
+		bot_pause_t = randf_range(1.0, 2.5) if not is_player else 0.0
+		bot_target = null
 	if _parachute_node != null:
 		_parachute_node.visible = (new_phase == Phase.PARACHUTE)
 	if new_phase == Phase.DEAD:
@@ -354,6 +367,12 @@ func step_fighter(delta: float, move_input: Vector2, want_jump: bool, want_fire:
 		bomb_cd = maxf(0.0, bomb_cd - delta)
 	if shield_cd > 0.0:
 		shield_cd = maxf(0.0, shield_cd - delta)
+	if spawn_protect_t > 0.0:
+		spawn_protect_t = maxf(0.0, spawn_protect_t - delta)
+	if bot_react_t > 0.0:
+		bot_react_t = maxf(0.0, bot_react_t - delta)
+	if bot_pause_t > 0.0:
+		bot_pause_t = maxf(0.0, bot_pause_t - delta)
 	if dmg_reduction_t > 0.0:
 		dmg_reduction_t = maxf(0.0, dmg_reduction_t - delta)
 	if stun_t > 0.0:
@@ -419,11 +438,11 @@ func _update_pose_lod(_delta: float, cam_pos: Vector3, frame_idx: int, h_spd: fl
 		return
 	var dist: float = global_position.distance_to(cam_pos)
 	if not is_player:
-		if dist > 85.0:
+		if dist > 48.0:
 			return
-		elif dist > 38.0 and ((frame_idx + actor_id) % 4) != 0:
+		elif dist > 24.0 and ((frame_idx + actor_id) % 4) != 0:
 			return
-		elif dist > 18.0 and ((frame_idx + actor_id) % 2) != 0:
+		elif dist > 12.0 and ((frame_idx + actor_id) % 2) != 0:
 			return
 
 	var is_sky: bool = (phase == Phase.SKYDIVE or phase == Phase.PARACHUTE)
@@ -459,13 +478,15 @@ func _perform_fire(space_state: PhysicsDirectSpaceState3D, all_actors: Array) ->
 			if ammo_in_mag <= 0 and reserve_ammo > 0:
 				start_reload()
 
-	fire_cd = float(st.get("cd", 0.14))
+	fire_cd = float(st.get("cd", 0.14)) if is_player else maxf(float(st.get("cd", 0.14)) * 1.95, 0.24)
 	fire_pulse = 1.0
 	if is_player:
 		GameState.play_sfx(self, str(st.get("sfx", "gun")))
 
 	var muzzle: Vector3 = global_position + Vector3(0.0, 1.38, 0.0)
 	var aim_dir: Vector3 = Vector3(sin(yaw) * cos(aim_pitch), sin(aim_pitch), cos(yaw) * cos(aim_pitch)).normalized()
+	if is_player and has_aim_target and muzzle.distance_to(aim_world_target) > 1.2:
+		aim_dir = (aim_world_target - muzzle).normalized()
 
 	if is_melee:
 		# Strictly melee swing / stick whack / katana slash — ZERO bullets!
@@ -475,7 +496,7 @@ func _perform_fire(space_state: PhysicsDirectSpaceState3D, all_actors: Array) ->
 			if a == self or not (a is FighterActor):
 				continue
 			var fa := a as FighterActor
-			if fa.phase != Phase.GROUND and fa.phase != Phase.WARMUP:
+			if (fa.phase != Phase.GROUND and fa.phase != Phase.WARMUP) or fa.spawn_protect_t > 0.0:
 				continue
 			var diff: Vector3 = fa.global_position - global_position
 			var d: float = diff.length()
@@ -484,16 +505,24 @@ func _perform_fire(space_state: PhysicsDirectSpaceState3D, all_actors: Array) ->
 				best_victim = fa
 		melee_swung.emit(self, muzzle, aim_dir, weapon_id, best_victim != null)
 		if best_victim != null:
-			best_victim.take_damage(float(st.get("dmg", 45.0)), self, str(st["name"]))
+			var m_dmg: float = float(st.get("dmg", 45.0))
+			if not is_player:
+				m_dmg *= 0.28 if best_victim.is_player else 0.55
+			best_victim.take_damage(m_dmg, self, str(st["name"]))
 		return
 
 	var rng_len: float = float(st.get("rng", 60.0))
 	var spread: float = float(st.get("spread", 0.02))
+	var bot_bias := Vector3.ZERO
+	if not is_player:
+		# Fair Battle Royale AI: realistic spray scatter + lag behind moving player
+		spread += 0.115
+		bot_bias = Vector3(bot_miss_bias.x, bot_miss_bias.y, -bot_miss_bias.x * 0.5)
 	var pellets: int = int(st.get("pellets", 1))
 	var base_dmg: float = float(st.get("dmg", 25.0))
-	var head_mult: float = float(st.get("head", 1.8))
+	var head_mult: float = float(st.get("head", 1.8)) if is_player else 1.0
 	for _p in pellets:
-		var dir: Vector3 = (aim_dir + Vector3(randf_range(-spread, spread), randf_range(-spread, spread), randf_range(-spread, spread))).normalized()
+		var dir: Vector3 = (aim_dir + bot_bias + Vector3(randf_range(-spread, spread), randf_range(-spread, spread), randf_range(-spread, spread))).normalized()
 		var end_pt: Vector3 = muzzle + dir * rng_len
 		var qp := PhysicsRayQueryParameters3D.create(muzzle, end_pt)
 		qp.exclude = [get_rid()]
@@ -505,16 +534,17 @@ func _perform_fire(space_state: PhysicsDirectSpaceState3D, all_actors: Array) ->
 			var col: Object = hit.get("collider")
 			if col is FighterActor:
 				var target := col as FighterActor
-				if target.phase == Phase.GROUND or target.phase == Phase.WARMUP:
+				if (target.phase == Phase.GROUND or target.phase == Phase.WARMUP) and target.spawn_protect_t <= 0.0:
 					hit_enemy = true
-					var is_hs: bool = hit_pt.y >= target.global_position.y + 1.40
-					var final_dmg: float = base_dmg * (head_mult if is_hs else 1.0)
+					var is_hs: bool = is_player and (hit_pt.y >= target.global_position.y + 1.40)
+					var power_scale: float = 1.0 if is_player else (0.22 if target.is_player else 0.55)
+					var final_dmg: float = base_dmg * power_scale * (head_mult if is_hs else 1.0)
 					target.take_damage(final_dmg, self, str(st["name"]) + (" [HEADSHOT]" if is_hs else ""))
 		shot_fired.emit(self, muzzle, hit_pt, hit_enemy)
 
 
 func take_damage(amount: float, attacker: FighterActor, weapon_used: String) -> void:
-	if phase == Phase.DEAD:
+	if phase == Phase.DEAD or spawn_protect_t > 0.0:
 		return
 	if phase == Phase.WARMUP:
 		fire_pulse = 0.4

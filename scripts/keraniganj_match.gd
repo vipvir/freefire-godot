@@ -179,6 +179,39 @@ func _connect_actor_signals(actor: FighterActor) -> void:
 	actor.eliminated.connect(_on_actor_eliminated)
 
 
+func _process(delta: float) -> void:
+	if _stage == MatchStage.ENDED:
+		return
+	var dt: float = minf(delta, 0.05)
+	if _player != null and _player.phase != FighterActor.Phase.DEAD:
+		var l_delta: Vector2 = _hud.consume_look_delta()
+		var sens: float = float(GameState.settings.get("general_sens", 1.0))
+		if _player.phase == FighterActor.Phase.SKYDIVE or _player.phase == FighterActor.Phase.PARACHUTE:
+			sens = float(GameState.settings.get("parachute_sens", 1.0))
+		elif _is_scoped:
+			sens = float(GameState.settings.get("scope_sens", 0.75))
+		_player.yaw -= l_delta.x * 0.0048 * sens
+		_player.aim_pitch = clampf(_player.aim_pitch - l_delta.y * 0.0044 * sens, -0.82, 0.78)
+		if _player._pivot != null:
+			_player._pivot.rotation.y = _player.yaw
+	_update_camera(dt)
+	_update_player_crosshair_ray()
+
+
+func _update_player_crosshair_ray() -> void:
+	if _camera == null or _player == null or not is_inside_tree():
+		return
+	var space_st: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state
+	var cam_pos: Vector3 = _camera.global_position
+	var cam_fwd: Vector3 = -_camera.global_transform.basis.z
+	var far_pt: Vector3 = cam_pos + cam_fwd * 120.0
+	var qp := PhysicsRayQueryParameters3D.create(cam_pos + cam_fwd * 1.5, far_pt)
+	qp.exclude = [_player.get_rid()]
+	var hit: Dictionary = space_st.intersect_ray(qp)
+	_player.aim_world_target = hit["position"] as Vector3 if not hit.is_empty() else far_pt
+	_player.has_aim_target = true
+
+
 func _physics_process(delta: float) -> void:
 	if _stage == MatchStage.ENDED:
 		return
@@ -215,28 +248,26 @@ func _physics_process(delta: float) -> void:
 			_plane_active = false
 			_plane_node.visible = false
 
-	# Update Player Look & Movement (Using Configured Sensitivity!)
+	# Step Player Physics & Loot
 	if _player != null and _player.phase != FighterActor.Phase.DEAD:
-		var l_delta: Vector2 = _hud.consume_look_delta()
-		var sens: float = float(GameState.settings.get("general_sens", 1.0))
-		if _player.phase == FighterActor.Phase.SKYDIVE or _player.phase == FighterActor.Phase.PARACHUTE:
-			sens = float(GameState.settings.get("parachute_sens", 1.0))
-		elif _is_scoped:
-			sens = float(GameState.settings.get("scope_sens", 0.75))
-		_player.yaw -= l_delta.x * 0.0055 * sens
-		_player.aim_pitch = clampf(_player.aim_pitch - l_delta.y * 0.0045 * sens, -0.75, 0.65)
 		var j_now: bool = _want_jump_player
 		_want_jump_player = false
 		_player.step_fighter(delta, _hud.move_vec, j_now, _hud.is_firing_held, space_state, _actors, _camera.global_position, _frame_idx)
 		if _player.phase == FighterActor.Phase.GROUND or _player.phase == FighterActor.Phase.WARMUP:
 			_check_loot_pickup(_player)
 
-	# Step 49 Bots (Throttled AI decisions + smooth physics movement)
+	# Count active bots currently engaging player (Token system: max 2 attackers on player!)
+	var pl_attackers: Array = [0]
+	for b in _bots:
+		if b.phase == FighterActor.Phase.GROUND and b.bot_target == _player:
+			pl_attackers[0] = int(pl_attackers[0]) + 1
+
+	# Step 49 Bots (Humanized BR AI with reaction time, LOS, burst pause & slow turn rate)
 	for b_i in _bots.size():
 		var bot: FighterActor = _bots[b_i]
 		if bot.phase == FighterActor.Phase.DEAD or bot.phase == FighterActor.Phase.PLANE:
 			continue
-		var ai_in: Dictionary = _compute_bot_ai(bot, delta, (b_i + _frame_idx) % 4 == 0)
+		var ai_in: Dictionary = _compute_bot_ai(bot, delta, (b_i + _frame_idx) % 6 == 0, space_state, pl_attackers)
 		bot.step_fighter(delta, ai_in["move"] as Vector2, bool(ai_in["jump"]), bool(ai_in["fire"]), space_state, _actors, _camera.global_position, _frame_idx)
 		if bot.phase == FighterActor.Phase.GROUND:
 			_check_loot_pickup(bot)
@@ -245,7 +276,6 @@ func _physics_process(delta: float) -> void:
 	if _stage == MatchStage.MATCH:
 		_update_safe_zone(delta)
 
-	_update_camera(delta)
 	_update_hud_banner()
 
 
@@ -260,21 +290,32 @@ func _begin_plane_flight() -> void:
 		a.prepare_drop_loadout(GameState.selected_weapon if a.is_player else "", GameState.selected_katana if a.is_player else "katana_%d" % (a.actor_id % 10))
 		a.set_phase(FighterActor.Phase.PLANE)
 		a.global_position = PLANE_START
-	_hud.show_kill_feed("DROP OVER KERANIGANJ · FIGHT WITH HANDS/KNIFE/JHARU/KATANA OR LOOT 30 GUNS!")
+	_hud.show_kill_feed("DROP OVER KERANIGANJ · 4.5s SAFE SHIELD ON LANDING!")
 
 
 func _eject_actor(actor: FighterActor) -> void:
 	var drop_origin: Vector3 = _plane_node.global_position if _plane_node != null else Vector3(0, 88, 0)
 	actor.global_position = drop_origin + Vector3(randf_range(-3.0, 3.0), -3.5, randf_range(-3.0, 3.0))
 	if not actor.is_player:
-		if _map.drop_targets.size() > 0:
-			actor.drop_target = _map.drop_targets[actor.actor_id % _map.drop_targets.size()] + Vector3(randf_range(-10.0, 10.0), 0.0, randf_range(-10.0, 10.0))
+		if _map.drop_targets.size() > 0 and (actor.actor_id % 2 == 0):
+			actor.drop_target = _map.drop_targets[actor.actor_id % _map.drop_targets.size()] + Vector3(randf_range(-26.0, 26.0), 0.0, randf_range(-26.0, 26.0))
 		else:
-			actor.drop_target = Vector3(randf_range(-95.0, 95.0), 0.0, randf_range(-95.0, 95.0))
+			actor.drop_target = Vector3(randf_range(-115.0, 115.0), 0.0, randf_range(-115.0, 100.0))
 	actor.set_phase(FighterActor.Phase.SKYDIVE)
 
 
-func _compute_bot_ai(bot: FighterActor, delta: float, refresh_target: bool) -> Dictionary:
+func _has_los(from_actor: FighterActor, to_actor: FighterActor, space_state: PhysicsDirectSpaceState3D) -> bool:
+	var p0: Vector3 = from_actor.global_position + Vector3(0.0, 1.35, 0.0)
+	var p1: Vector3 = to_actor.global_position + Vector3(0.0, 1.25, 0.0)
+	var qp := PhysicsRayQueryParameters3D.create(p0, p1)
+	qp.exclude = [from_actor.get_rid()]
+	var hit: Dictionary = space_state.intersect_ray(qp)
+	if hit.is_empty():
+		return true
+	return hit.get("collider") == to_actor
+
+
+func _compute_bot_ai(bot: FighterActor, delta: float, refresh_target: bool, space_state: PhysicsDirectSpaceState3D, pl_attackers: Array) -> Dictionary:
 	if bot.phase == FighterActor.Phase.SKYDIVE or bot.phase == FighterActor.Phase.PARACHUTE:
 		var to_d: Vector3 = bot.drop_target - bot.global_position
 		to_d.y = 0.0
@@ -286,45 +327,81 @@ func _compute_bot_ai(bot: FighterActor, delta: float, refresh_target: bool) -> D
 	bot.bot_jump_t -= delta
 	var want_jump: bool = false
 	if bot.bot_jump_t <= 0.0:
-		bot.bot_jump_t = randf_range(2.2, 5.5)
-		want_jump = (bot.phase == FighterActor.Phase.WARMUP) or (randf() < 0.22)
+		bot.bot_jump_t = randf_range(2.6, 6.0)
+		want_jump = (bot.phase == FighterActor.Phase.WARMUP) or (randf() < 0.16)
 
 	# Warmup Island: lively running, jumping, and light practice shooting!
 	if bot.phase == FighterActor.Phase.WARMUP:
 		if bot.bot_think_t <= 0.0:
-			bot.bot_think_t = randf_range(1.2, 2.6)
+			bot.bot_think_t = randf_range(1.4, 2.8)
 			bot.bot_goal = KeraniganjMap.WARMUP_CENTER + Vector3(randf_range(-20.0, 20.0), 0.0, randf_range(-20.0, 20.0))
 		var g_dir: Vector3 = bot.bot_goal - bot.global_position
 		g_dir.y = 0.0
 		if g_dir.length_squared() > 1.0:
-			bot.yaw = lerp_angle(bot.yaw, atan2(g_dir.x, g_dir.z), minf(1.0, delta * 5.0))
-		return {"move": Vector2(0.0, 0.9), "jump": want_jump, "fire": (randf() < 0.008)}
+			bot.yaw = lerp_angle(bot.yaw, atan2(g_dir.x, g_dir.z), minf(1.0, delta * 4.5))
+		return {"move": Vector2(0.0, 0.85), "jump": want_jump, "fire": (randf() < 0.005)}
 
-	# Ground Match Combat AI
-	var best_enemy: FighterActor = null
+	# Clear invalid or shielded target
+	if bot.bot_target != null:
+		if not is_instance_valid(bot.bot_target) or bot.bot_target.phase != FighterActor.Phase.GROUND or bot.bot_target.spawn_protect_t > 0.0:
+			bot.bot_target = null
+		elif bot.global_position.distance_to(bot.bot_target.global_position) > 40.0:
+			bot.bot_target = null
+
+	# Ground Match Combat AI (Humanized Reaction + LOS + Token Cap + Turn Lag)
 	if refresh_target:
-		var best_d: float = 44.0
+		var best_enemy: FighterActor = null
+		var best_d: float = 34.0
 		for a in _actors:
-			if a == bot or a.phase != FighterActor.Phase.GROUND:
+			if a == bot or a.phase != FighterActor.Phase.GROUND or a.spawn_protect_t > 0.0:
 				continue
+			if a == _player and bot.bot_target != _player and int(pl_attackers[0]) >= 2:
+				continue  # Token cap: max 2 bots engage player simultaneously!
 			var d: float = bot.global_position.distance_to(a.global_position)
-			if d < best_d:
+			if d < best_d and _has_los(bot, a, space_state):
 				best_d = d
 				best_enemy = a
+		if best_enemy != bot.bot_target:
+			if bot.bot_target == _player:
+				pl_attackers[0] = maxi(0, int(pl_attackers[0]) - 1)
+			bot.bot_target = best_enemy
+			if best_enemy != null:
+				if best_enemy == _player:
+					pl_attackers[0] = int(pl_attackers[0]) + 1
+				# Humanized reaction delay before locking/firing + aim jitter bias
+				bot.bot_react_t = randf_range(0.65, 1.20)
+				bot.bot_burst_shots = 0
+				bot.bot_miss_bias = Vector2(randf_range(-0.15, 0.15), randf_range(-0.08, 0.12))
 
-	if best_enemy != null:
-		var to_e: Vector3 = best_enemy.global_position - bot.global_position
+	if bot.bot_target != null:
+		var target := bot.bot_target
+		var to_e: Vector3 = target.global_position - bot.global_position
 		var dist_e: float = to_e.length()
-		bot.yaw = atan2(to_e.x, to_e.z)
-		bot.aim_pitch = clampf((best_enemy.global_position.y - bot.global_position.y) / maxf(4.0, dist_e), -0.3, 0.3)
+		var desired_yaw: float = atan2(to_e.x, to_e.z)
+		# Rate-limited turn speed so moving sideways dodges shots naturally!
+		bot.yaw = lerp_angle(bot.yaw, desired_yaw, minf(1.0, delta * 3.1))
+		var desired_pitch: float = clampf((target.global_position.y - bot.global_position.y) / maxf(4.0, dist_e), -0.3, 0.3)
+		bot.aim_pitch = lerpf(bot.aim_pitch, desired_pitch, minf(1.0, delta * 3.5))
+
 		if bot.bot_think_t <= 0.0:
-			bot.bot_think_t = randf_range(0.8, 1.8)
+			bot.bot_think_t = randf_range(0.9, 2.0)
 			bot.bot_strafe_dir = -bot.bot_strafe_dir
+
 		var bot_is_melee: bool = bool(ArmoryDB.get_weapon(bot.weapon_id).get("melee", false))
-		var target_in_smoke: bool = _is_in_smoke(best_enemy.global_position)
-		var want_fire: bool = (not target_in_smoke) and dist_e < (3.4 if bot_is_melee else 34.0)
-		var move_fwd: float = 0.85 if dist_e > 12.0 else (-0.35 if dist_e < 5.0 and not bot_is_melee else 0.78)
-		return {"move": Vector2(bot.bot_strafe_dir * 0.65, move_fwd), "jump": want_jump, "fire": want_fire}
+		var target_in_smoke: bool = _is_in_smoke(target.global_position)
+		var facing_ok: bool = absf(angle_difference(bot.yaw, desired_yaw)) < 0.36
+		var can_fire_now: bool = (bot.bot_react_t <= 0.0) and (bot.bot_pause_t <= 0.0) and facing_ok and (not target_in_smoke)
+		var in_range: bool = dist_e < (3.0 if bot_is_melee else 30.0)
+		var want_fire: bool = can_fire_now and in_range
+		if want_fire and bot.fire_cd <= 0.0:
+			bot.bot_burst_shots += 1
+			if bot.bot_burst_shots >= (2 if bot_is_melee else 3):
+				bot.bot_burst_shots = 0
+				bot.bot_pause_t = randf_range(1.25, 2.15)
+				bot.bot_miss_bias = Vector2(randf_range(-0.16, 0.16), randf_range(-0.08, 0.14))
+
+		var move_fwd: float = 0.85 if dist_e > 12.0 else (-0.30 if dist_e < 5.5 and not bot_is_melee else 0.72)
+		return {"move": Vector2(bot.bot_strafe_dir * 0.60, move_fwd), "jump": want_jump, "fire": want_fire}
 
 	# Patrol or head inside Safe Zone
 	var p2 := Vector2(bot.global_position.x, bot.global_position.z)
@@ -459,14 +536,16 @@ func _update_camera(delta: float) -> void:
 		_camera.look_at(_player.global_position + Vector3(0.0, 1.2, 0.0), Vector3.UP)
 		return
 
-	# Over-right-shoulder Free Fire TPS Camera with wall collision clip protection
+	# Over-right-shoulder Free Fire TPS Camera with wall collision clip protection + spherical aim orbit
 	var y: float = _player.yaw
-	var fwd := Vector3(sin(y), 0.0, cos(y))
+	var ap: float = _player.aim_pitch
+	var aim_fwd := Vector3(sin(y) * cos(ap), sin(ap), cos(y) * cos(ap)).normalized()
 	var right := Vector3(-cos(y), 0.0, sin(y))
-	var dist_back: float = 1.85 if _is_scoped else 3.45
-	var shoulder_r: float = 0.52 if _is_scoped else 0.62
+	var dist_back: float = 1.95 if _is_scoped else 3.55
+	var shoulder_r: float = 0.50 if _is_scoped else 0.62
 	var cam_pivot: Vector3 = _player.global_position + Vector3(0.0, 1.56, 0.0) + right * shoulder_r
-	var raw_cam: Vector3 = cam_pivot - fwd * dist_back + Vector3(0.0, -sin(_player.aim_pitch) * 1.4, 0.0)
+	var raw_cam: Vector3 = cam_pivot - aim_fwd * dist_back + Vector3(0.0, 0.14, 0.0)
+	raw_cam.y = maxf(0.35, raw_cam.y)
 
 	var space_st: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state
 	var qp := PhysicsRayQueryParameters3D.create(cam_pivot, raw_cam)
@@ -477,8 +556,8 @@ func _update_camera(delta: float) -> void:
 		var hp: Vector3 = hit["position"] as Vector3
 		final_cam = cam_pivot.lerp(hp, 0.85)
 
-	_camera.global_position = _camera.global_position.lerp(final_cam, minf(1.0, delta * 18.0))
-	var look_target: Vector3 = cam_pivot + fwd * 12.0 + Vector3(0.0, sin(_player.aim_pitch) * 12.0, 0.0)
+	_camera.global_position = _camera.global_position.lerp(final_cam, minf(1.0, delta * 24.0))
+	var look_target: Vector3 = cam_pivot + aim_fwd * 28.0
 	_camera.look_at(look_target, Vector3.UP)
 
 
@@ -495,6 +574,8 @@ func _update_hud_banner() -> void:
 		banner = "CARGO PLANE OVER KERANIGANJ · TAP JUMP TO DROP"
 	elif _player.phase == FighterActor.Phase.SKYDIVE or _player.phase == FighterActor.Phase.PARACHUTE:
 		banner = "AIRDROP · ALTITUDE %dm" % int(maxf(0.0, _player.global_position.y))
+	elif _player.spawn_protect_t > 0.0:
+		banner = "LANDING SHIELD ACTIVE · %.1fs (GRAB LOOT!)" % _player.spawn_protect_t
 	elif _zone_shrinking:
 		banner = "ZONE SHRINKING · STAGE %d/4" % (_zone_stage + 1)
 	else:
