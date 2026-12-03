@@ -17,8 +17,8 @@ static var settings := {
 	"sfx_vol": 0.90,
 	"ui_vol": 0.80,
 	"muted": false,
-	"quality": 2, # 0=Smooth, 1=Standard, 2=Ultra
-	"msaa": 2,    # 0=Off, 1=2x, 2=4x
+	"quality": 1, # 0=Smooth, 1=Standard, 2=Ultra
+	"msaa": 1,    # 0=Off, 1=2x, 2=4x
 	"fps_cap": 60,
 	"shadows": true,
 	"general_sens": 1.0,
@@ -100,6 +100,8 @@ static func apply_graphics_and_audio(vp: Viewport) -> void:
 		AudioServer.set_bus_volume_db(bus_idx, linear_to_db(maxf(0.001, m_vol)))
 
 	if vp != null:
+		var q: int = int(settings["quality"])
+		vp.scaling_3d_scale = 0.72 if q == 0 else (0.85 if q == 1 else 0.96)
 		var msaa_lvl: int = int(settings["msaa"])
 		if msaa_lvl == 0:
 			vp.msaa_3d = Viewport.MSAA_DISABLED
@@ -107,8 +109,8 @@ static func apply_graphics_and_audio(vp: Viewport) -> void:
 			vp.msaa_3d = Viewport.MSAA_2X
 		else:
 			vp.msaa_3d = Viewport.MSAA_4X
-		var q: int = int(settings["quality"])
-		vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA if q >= 1 else Viewport.SCREEN_SPACE_AA_DISABLED
+		# Only apply FXAA when MSAA is disabled so GPU never double-processes full-screen AA
+		vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA if (msaa_lvl == 0 and q >= 1) else Viewport.SCREEN_SPACE_AA_DISABLED
 
 
 static func play_sfx(host: Node, kind: String) -> void:

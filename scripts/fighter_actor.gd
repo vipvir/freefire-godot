@@ -438,11 +438,11 @@ func _update_pose_lod(_delta: float, cam_pos: Vector3, frame_idx: int, h_spd: fl
 		return
 	var dist: float = global_position.distance_to(cam_pos)
 	if not is_player:
-		if dist > 48.0:
+		if dist > 36.0:
 			return
-		elif dist > 24.0 and ((frame_idx + actor_id) % 4) != 0:
+		elif dist > 18.0 and ((frame_idx + actor_id) % 4) != 0:
 			return
-		elif dist > 12.0 and ((frame_idx + actor_id) % 2) != 0:
+		elif ((frame_idx + actor_id) % 2) != 0:
 			return
 
 	var is_sky: bool = (phase == Phase.SKYDIVE or phase == Phase.PARACHUTE)

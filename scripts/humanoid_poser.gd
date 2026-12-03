@@ -293,13 +293,14 @@ static func cache_bones(skel: Skeleton3D) -> Dictionary:
 	return result
 
 
-static func aim_bone_world(skel: Skeleton3D, bone_idx: int, child_idx: int, desired_world_dir: Vector3) -> void:
+static func aim_bone_world(skel: Skeleton3D, bone_idx: int, child_idx: int, desired_world_dir: Vector3, do_sync: bool = false) -> void:
 	if skel == null or bone_idx < 0 or child_idx < 0:
 		return
 	if desired_world_dir.length_squared() < 1e-6:
 		return
 
-	skel.force_update_all_bone_transforms()
+	if do_sync:
+		skel.force_update_all_bone_transforms()
 	var p_from: Vector3 = skel.get_bone_global_pose(bone_idx).origin
 	var p_to: Vector3 = skel.get_bone_global_pose(child_idx).origin
 	var cur_vec: Vector3 = p_to - p_from
@@ -361,19 +362,18 @@ static func pose_lobby_hero(
 	var inspect: float = sin(t * 1.38 + 0.6)
 	var sway: float = breath * 0.030
 
-	# 1. Fluid upper-body breathing + weight shift on Spine & Head look
+	# Batched bone transforms: sync only between dependent tiers (3 syncs total instead of 12+!)
 	var spine: int = int(bones.get("spine", -1))
 	var spine2: int = int(bones.get("spine2", -1))
 	var head: int = int(bones.get("head", -1))
 	if spine >= 0 and spine2 >= 0:
 		var spine_dir: Vector3 = (Vector3.UP + char_left * (shift * 0.042) + fwd * (0.02 + breath * 0.026)).normalized()
-		aim_bone_world(skel, spine, spine2, spine_dir)
+		aim_bone_world(skel, spine, spine2, spine_dir, false)
 	if head >= 0:
 		var rest_h: Quaternion = skel.get_bone_rest(head).basis.get_rotation_quaternion()
 		var gaze_q := Quaternion(Vector3.UP, shift * 0.09 + inspect * 0.04) * Quaternion(Vector3.RIGHT, -0.04 + breath * 0.025)
 		skel.set_bone_pose_rotation(head, rest_h * gaze_q)
 
-	# 2. Athletic combat leg stance with subtle weight-transfer flex
 	var l_thigh: int = int(bones.get("l_thigh", -1))
 	var l_shin: int = int(bones.get("l_shin", -1))
 	var l_foot: int = int(bones.get("l_foot", -1))
@@ -382,14 +382,16 @@ static func pose_lobby_hero(
 	var r_foot: int = int(bones.get("r_foot", -1))
 
 	if l_thigh >= 0 and l_shin >= 0:
-		aim_bone_world(skel, l_thigh, l_shin, (Vector3.DOWN + char_left * (0.10 + shift * 0.02) + fwd * 0.09).normalized())
-		if l_foot >= 0:
-			aim_bone_world(skel, l_shin, l_foot, (Vector3.DOWN + char_left * 0.04 - fwd * 0.04).normalized())
-
+		aim_bone_world(skel, l_thigh, l_shin, (Vector3.DOWN + char_left * (0.10 + shift * 0.02) + fwd * 0.09).normalized(), false)
 	if r_thigh >= 0 and r_shin >= 0:
-		aim_bone_world(skel, r_thigh, r_shin, (Vector3.DOWN + char_right * (0.10 - shift * 0.02) - fwd * 0.09).normalized())
-		if r_foot >= 0:
-			aim_bone_world(skel, r_shin, r_foot, (Vector3.DOWN + char_right * 0.04 - fwd * 0.04).normalized())
+		aim_bone_world(skel, r_thigh, r_shin, (Vector3.DOWN + char_right * (0.10 - shift * 0.02) - fwd * 0.09).normalized(), false)
+
+	skel.force_update_all_bone_transforms()
+
+	if l_shin >= 0 and l_foot >= 0:
+		aim_bone_world(skel, l_shin, l_foot, (Vector3.DOWN + char_left * 0.04 - fwd * 0.04).normalized(), false)
+	if r_shin >= 0 and r_foot >= 0:
+		aim_bone_world(skel, r_shin, r_foot, (Vector3.DOWN + char_right * 0.04 - fwd * 0.04).normalized(), false)
 
 	var r_arm: int = int(bones.get("r_arm", -1))
 	var r_fore: int = int(bones.get("r_fore", -1))
@@ -408,58 +410,65 @@ static func pose_lobby_hero(
 
 	var gun_dir: Vector3
 	if is_fists:
-		# Boxing / Martial Arts Idle Stance
 		gun_dir = (fwd * 0.8 + Vector3.UP * 0.4).normalized()
 		if r_arm >= 0 and r_fore >= 0 and r_hand >= 0:
-			aim_bone_world(skel, r_arm, r_fore, (Vector3.DOWN * 0.68 + char_right * 0.25 + fwd * 0.32).normalized())
-			aim_bone_world(skel, r_fore, r_hand, (fwd * 0.55 + Vector3.UP * (0.72 + sway * 1.4) + char_left * 0.22).normalized())
+			aim_bone_world(skel, r_arm, r_fore, (Vector3.DOWN * 0.68 + char_right * 0.25 + fwd * 0.32).normalized(), false)
 		if l_arm >= 0 and l_fore >= 0 and l_hand >= 0:
-			aim_bone_world(skel, l_arm, l_fore, (Vector3.DOWN * 0.62 + char_left * 0.26 + fwd * 0.36).normalized())
-			aim_bone_world(skel, l_fore, l_hand, (fwd * 0.62 + Vector3.UP * (0.68 - sway * 1.2) + char_right * 0.20).normalized())
+			aim_bone_world(skel, l_arm, l_fore, (Vector3.DOWN * 0.62 + char_left * 0.26 + fwd * 0.36).normalized(), false)
+		skel.force_update_all_bone_transforms()
+		if r_arm >= 0 and r_fore >= 0 and r_hand >= 0:
+			aim_bone_world(skel, r_fore, r_hand, (fwd * 0.55 + Vector3.UP * (0.72 + sway * 1.4) + char_left * 0.22).normalized(), false)
+		if l_arm >= 0 and l_fore >= 0 and l_hand >= 0:
+			aim_bone_world(skel, l_fore, l_hand, (fwd * 0.62 + Vector3.UP * (0.68 - sway * 1.2) + char_right * 0.20).normalized(), false)
 	elif is_katana:
-		# Samurai / Free Fire Katana Hero Idle
 		gun_dir = (fwd * (0.48 + inspect * 0.06) + Vector3.UP * (0.74 + sway * 1.0) + char_right * 0.42).normalized()
 		if r_arm >= 0 and r_fore >= 0 and r_hand >= 0:
-			aim_bone_world(skel, r_arm, r_fore, (Vector3.DOWN * 0.72 + char_right * 0.34 + fwd * 0.24).normalized())
-			aim_bone_world(skel, r_fore, r_hand, (fwd * 0.52 + Vector3.UP * (0.70 + sway * 1.4) + char_left * 0.10).normalized())
+			aim_bone_world(skel, r_arm, r_fore, (Vector3.DOWN * 0.72 + char_right * 0.34 + fwd * 0.24).normalized(), false)
 		if l_arm >= 0 and l_fore >= 0 and l_hand >= 0:
-			aim_bone_world(skel, l_arm, l_fore, (Vector3.DOWN * 0.78 + char_left * (0.36 - shift * 0.03) + fwd * 0.14).normalized())
-			aim_bone_world(skel, l_fore, l_hand, (Vector3.DOWN * 0.35 + fwd * 0.42 + char_right * 0.18).normalized())
+			aim_bone_world(skel, l_arm, l_fore, (Vector3.DOWN * 0.78 + char_left * (0.36 - shift * 0.03) + fwd * 0.14).normalized(), false)
+		skel.force_update_all_bone_transforms()
+		if r_arm >= 0 and r_fore >= 0 and r_hand >= 0:
+			aim_bone_world(skel, r_fore, r_hand, (fwd * 0.52 + Vector3.UP * (0.70 + sway * 1.4) + char_left * 0.10).normalized(), false)
+		if l_arm >= 0 and l_fore >= 0 and l_hand >= 0:
+			aim_bone_world(skel, l_fore, l_hand, (Vector3.DOWN * 0.35 + fwd * 0.42 + char_right * 0.18).normalized(), false)
 	elif is_knife:
-		# Tactical Commando Knife Stance
 		gun_dir = (fwd * 0.65 + Vector3.UP * (0.62 + sway * 1.2) + char_right * 0.34).normalized()
 		if r_arm >= 0 and r_fore >= 0 and r_hand >= 0:
-			aim_bone_world(skel, r_arm, r_fore, (Vector3.DOWN * 0.72 + char_right * 0.30 + fwd * 0.28).normalized())
-			aim_bone_world(skel, r_fore, r_hand, (fwd * 0.60 + Vector3.UP * (0.68 + sway * 1.4) + char_left * 0.14).normalized())
+			aim_bone_world(skel, r_arm, r_fore, (Vector3.DOWN * 0.72 + char_right * 0.30 + fwd * 0.28).normalized(), false)
 		if l_arm >= 0 and l_fore >= 0 and l_hand >= 0:
-			aim_bone_world(skel, l_arm, l_fore, (Vector3.DOWN * 0.72 + char_left * (0.32 - shift * 0.03) + fwd * 0.20).normalized())
-			aim_bone_world(skel, l_fore, l_hand, (fwd * 0.52 + Vector3.UP * 0.58 + char_right * 0.24).normalized())
+			aim_bone_world(skel, l_arm, l_fore, (Vector3.DOWN * 0.72 + char_left * (0.32 - shift * 0.03) + fwd * 0.20).normalized(), false)
+		skel.force_update_all_bone_transforms()
+		if r_arm >= 0 and r_fore >= 0 and r_hand >= 0:
+			aim_bone_world(skel, r_fore, r_hand, (fwd * 0.60 + Vector3.UP * (0.68 + sway * 1.4) + char_left * 0.14).normalized(), false)
+		if l_arm >= 0 and l_fore >= 0 and l_hand >= 0:
+			aim_bone_world(skel, l_fore, l_hand, (fwd * 0.52 + Vector3.UP * 0.58 + char_right * 0.24).normalized(), false)
 	elif is_jharu:
-		# Proud Free Fire Hero Melee Stance: Jharu held confidently with breathing heft & hip pose
 		gun_dir = (Vector3.UP * (0.85 + sway * 0.8) + char_right * (0.42 + inspect * 0.05) + fwd * (0.22 + breath * 0.04)).normalized()
 		if r_arm >= 0 and r_fore >= 0 and r_hand >= 0:
-			aim_bone_world(skel, r_arm, r_fore, (Vector3.DOWN * 0.76 + char_right * (0.30 + shift * 0.03) + fwd * (0.24 + breath * 0.04)).normalized())
-			aim_bone_world(skel, r_fore, r_hand, (fwd * 0.56 + Vector3.UP * (0.68 + sway * 1.4) + char_right * (0.10 + inspect * 0.04)).normalized())
+			aim_bone_world(skel, r_arm, r_fore, (Vector3.DOWN * 0.76 + char_right * (0.30 + shift * 0.03) + fwd * (0.24 + breath * 0.04)).normalized(), false)
 		if l_arm >= 0 and l_fore >= 0 and l_hand >= 0:
-			aim_bone_world(skel, l_arm, l_fore, (Vector3.DOWN * 0.72 + char_left * (0.44 - shift * 0.03) - fwd * 0.08).normalized())
-			aim_bone_world(skel, l_fore, l_hand, (Vector3.DOWN * 0.46 - char_left * 0.76 + fwd * (0.28 + breath * 0.03)).normalized())
+			aim_bone_world(skel, l_arm, l_fore, (Vector3.DOWN * 0.72 + char_left * (0.44 - shift * 0.03) - fwd * 0.08).normalized(), false)
+		skel.force_update_all_bone_transforms()
+		if r_arm >= 0 and r_fore >= 0 and r_hand >= 0:
+			aim_bone_world(skel, r_fore, r_hand, (fwd * 0.56 + Vector3.UP * (0.68 + sway * 1.4) + char_right * (0.10 + inspect * 0.04)).normalized(), false)
+		if l_arm >= 0 and l_fore >= 0 and l_hand >= 0:
+			aim_bone_world(skel, l_fore, l_hand, (Vector3.DOWN * 0.46 - char_left * 0.76 + fwd * (0.28 + breath * 0.03)).normalized(), false)
 	elif is_pistol:
-		# One-handed tactical pistol idle with confident subtle aim sway
 		gun_dir = (fwd * 0.80 + char_left * (0.14 + inspect * 0.06) + Vector3.UP * (0.34 + sway * 1.3)).normalized()
 		if r_arm >= 0 and r_fore >= 0 and r_hand >= 0:
-			aim_bone_world(skel, r_arm, r_fore, (Vector3.DOWN * 0.65 + fwd * 0.36 + char_right * 0.18).normalized())
-			aim_bone_world(skel, r_fore, r_hand, (fwd * 0.72 + Vector3.UP * (0.45 + sway * 1.4) + char_left * (0.12 + inspect * 0.04)).normalized())
+			aim_bone_world(skel, r_arm, r_fore, (Vector3.DOWN * 0.65 + fwd * 0.36 + char_right * 0.18).normalized(), false)
 		if l_arm >= 0 and l_fore >= 0 and l_hand >= 0:
-			aim_bone_world(skel, l_arm, l_fore, (Vector3.DOWN * 0.84 + char_left * (0.22 - shift * 0.03) - fwd * 0.06).normalized())
-			aim_bone_world(skel, l_fore, l_hand, (Vector3.DOWN * 0.65 - char_left * 0.24 + fwd * (0.32 + breath * 0.04)).normalized())
+			aim_bone_world(skel, l_arm, l_fore, (Vector3.DOWN * 0.84 + char_left * (0.22 - shift * 0.03) - fwd * 0.06).normalized(), false)
+		skel.force_update_all_bone_transforms()
+		if r_arm >= 0 and r_fore >= 0 and r_hand >= 0:
+			aim_bone_world(skel, r_fore, r_hand, (fwd * 0.72 + Vector3.UP * (0.45 + sway * 1.4) + char_left * (0.12 + inspect * 0.04)).normalized(), false)
+		if l_arm >= 0 and l_fore >= 0 and l_hand >= 0:
+			aim_bone_world(skel, l_fore, l_hand, (Vector3.DOWN * 0.65 - char_left * 0.24 + fwd * (0.32 + breath * 0.04)).normalized(), false)
 	else:
-		# Classic Free Fire two-handed across-chest rifle hold with living breathing inspection
 		gun_dir = (fwd * (0.56 + inspect * 0.05) + char_left * (0.76 - inspect * 0.04) + Vector3.UP * (0.21 + sway * 1.3)).normalized()
 		if r_arm >= 0 and r_fore >= 0 and r_hand >= 0:
-			var r_upper: Vector3 = (Vector3.DOWN * 0.82 + char_right * (0.18 + shift * 0.03) + fwd * 0.15).normalized()
-			var r_lower: Vector3 = (fwd * 0.78 + char_left * 0.42 + Vector3.UP * (0.19 + sway * 1.5)).normalized()
-			aim_bone_world(skel, r_arm, r_fore, r_upper)
-			aim_bone_world(skel, r_fore, r_hand, r_lower)
+			aim_bone_world(skel, r_arm, r_fore, (Vector3.DOWN * 0.82 + char_right * (0.18 + shift * 0.03) + fwd * 0.15).normalized(), false)
+			aim_bone_world(skel, r_fore, r_hand, (fwd * 0.78 + char_left * 0.42 + Vector3.UP * (0.19 + sway * 1.5)).normalized(), true)
 
 	# Snap GunSocket right to RightHand world position and aim +Z along gun_dir
 	var grip_world: Vector3 = rig_node.global_position + Vector3(0.0, 1.15, 0.0) + fwd * 0.25
@@ -473,14 +482,13 @@ static func pose_lobby_hero(
 
 	# Solve Left Arm directly toward the gun's REAL foregrip world position so hand grips barrel/handguard!
 	if not is_pistol and not is_jharu and not is_knife and not is_fists and not is_katana and l_arm >= 0 and l_fore >= 0 and l_hand >= 0:
-		skel.force_update_all_bone_transforms()
 		var foregrip_world: Vector3 = grip_world + gun_dir * fore_dist + Vector3(0.0, 0.01, 0.0)
 		var l_shoulder_w: Vector3 = skel.to_global(skel.get_bone_global_pose(l_arm).origin)
 		var elbow_target_w: Vector3 = l_shoulder_w.lerp(foregrip_world, 0.48) + Vector3(0.0, -0.22, 0.0) + char_left * 0.14
-		aim_bone_world(skel, l_arm, l_fore, (elbow_target_w - l_shoulder_w).normalized())
+		aim_bone_world(skel, l_arm, l_fore, (elbow_target_w - l_shoulder_w).normalized(), false)
 		skel.force_update_all_bone_transforms()
 		var l_elbow_w: Vector3 = skel.to_global(skel.get_bone_global_pose(l_fore).origin)
-		aim_bone_world(skel, l_fore, l_hand, (foregrip_world - l_elbow_w).normalized())
+		aim_bone_world(skel, l_fore, l_hand, (foregrip_world - l_elbow_w).normalized(), false)
 
 
 static func pose_combat_character(
@@ -559,38 +567,41 @@ static func pose_combat_character(
 				aim_bone_world(skel, l_fore, l_hand, (char_left * 0.55 + fwd * 0.65 + Vector3.UP * 0.40).normalized())
 		return
 
-	# Grounded / Jumping Combat Animation (Normal natural stride cadence)
+	# Grounded / Jumping Combat Animation (Batched skeleton syncs: 3 total instead of 13!)
 	var run_blend: float = clampf(move_speed / 4.8, 0.0, 1.0)
 	var stride: float = sin(phase_time * 7.8) * run_blend
 	var bounce: float = absf(sin(phase_time * 7.8)) * 0.038 * run_blend
 
 	if spine >= 0 and spine2 >= 0:
 		var lean_f: float = 0.04 + 0.16 * run_blend
-		aim_bone_world(skel, spine, spine2, (Vector3.UP + fwd * lean_f + char_left * (stride * 0.05)).normalized())
+		aim_bone_world(skel, spine, spine2, (Vector3.UP + fwd * lean_f + char_left * (stride * 0.05)).normalized(), false)
 	if head >= 0:
 		var rest_h: Quaternion = skel.get_bone_rest(head).basis.get_rotation_quaternion()
 		skel.set_bone_pose_rotation(head, rest_h * Quaternion(Vector3.RIGHT, clampf(-aim_pitch * 0.45, -0.35, 0.35)))
 
 	if not is_grounded:
-		# Jump tuck pose
 		if l_thigh >= 0 and l_shin >= 0:
-			aim_bone_world(skel, l_thigh, l_shin, (Vector3.DOWN * 0.55 + fwd * 0.72 + char_left * 0.10).normalized())
-			if l_foot >= 0: aim_bone_world(skel, l_shin, l_foot, (Vector3.DOWN * 0.85 - fwd * 0.42).normalized())
+			aim_bone_world(skel, l_thigh, l_shin, (Vector3.DOWN * 0.55 + fwd * 0.72 + char_left * 0.10).normalized(), false)
 		if r_thigh >= 0 and r_shin >= 0:
-			aim_bone_world(skel, r_thigh, r_shin, (Vector3.DOWN * 0.75 + fwd * 0.45 + char_right * 0.10).normalized())
-			if r_foot >= 0: aim_bone_world(skel, r_shin, r_foot, (Vector3.DOWN * 0.75 - fwd * 0.52).normalized())
+			aim_bone_world(skel, r_thigh, r_shin, (Vector3.DOWN * 0.75 + fwd * 0.45 + char_right * 0.10).normalized(), false)
 	else:
-		# Running / Combat Stance Legs
 		var l_fwd_amt: float = 0.08 + stride * 0.62
 		var r_fwd_amt: float = -0.06 - stride * 0.62
+		if l_thigh >= 0 and l_shin >= 0:
+			aim_bone_world(skel, l_thigh, l_shin, (Vector3.DOWN + fwd * l_fwd_amt + char_left * 0.09).normalized(), false)
+		if r_thigh >= 0 and r_shin >= 0:
+			aim_bone_world(skel, r_thigh, r_shin, (Vector3.DOWN + fwd * r_fwd_amt + char_right * 0.09).normalized(), false)
+
+	skel.force_update_all_bone_transforms()
+
+	if not is_grounded:
+		if l_shin >= 0 and l_foot >= 0: aim_bone_world(skel, l_shin, l_foot, (Vector3.DOWN * 0.85 - fwd * 0.42).normalized(), false)
+		if r_shin >= 0 and r_foot >= 0: aim_bone_world(skel, r_shin, r_foot, (Vector3.DOWN * 0.75 - fwd * 0.52).normalized(), false)
+	else:
 		var l_knee_back: float = -maxf(0.0, -stride) * 0.55 - 0.08
 		var r_knee_back: float = -maxf(0.0, stride) * 0.55 - 0.08
-		if l_thigh >= 0 and l_shin >= 0:
-			aim_bone_world(skel, l_thigh, l_shin, (Vector3.DOWN + fwd * l_fwd_amt + char_left * 0.09).normalized())
-			if l_foot >= 0: aim_bone_world(skel, l_shin, l_foot, (Vector3.DOWN + fwd * l_knee_back + char_left * 0.03).normalized())
-		if r_thigh >= 0 and r_shin >= 0:
-			aim_bone_world(skel, r_thigh, r_shin, (Vector3.DOWN + fwd * r_fwd_amt + char_right * 0.09).normalized())
-			if r_foot >= 0: aim_bone_world(skel, r_shin, r_foot, (Vector3.DOWN + fwd * r_knee_back + char_right * 0.03).normalized())
+		if l_shin >= 0 and l_foot >= 0: aim_bone_world(skel, l_shin, l_foot, (Vector3.DOWN + fwd * l_knee_back + char_left * 0.03).normalized(), false)
+		if r_shin >= 0 and r_foot >= 0: aim_bone_world(skel, r_shin, r_foot, (Vector3.DOWN + fwd * r_knee_back + char_right * 0.03).normalized(), false)
 
 	var spec: Dictionary = ArmoryDB.get_weapon(weapon_id)
 	var fore_dist: float = float(spec.get("fore_dist", 0.25))
@@ -603,52 +614,60 @@ static func pose_combat_character(
 
 	var gun_dir: Vector3
 	if is_fists:
-		# Boxing guard + punch jab
 		var punch: float = sin(fire_pulse * PI) * 1.25
 		gun_dir = (fwd * (0.85 + punch * 0.35) + Vector3.UP * 0.25).normalized()
 		if r_arm >= 0 and r_fore >= 0 and r_hand >= 0:
-			aim_bone_world(skel, r_arm, r_fore, (Vector3.DOWN * (0.55 - punch * 0.55) + char_right * 0.20 + fwd * (0.35 + punch * 0.90)).normalized())
-			aim_bone_world(skel, r_fore, r_hand, (fwd * (0.62 + punch * 0.70) + Vector3.UP * (0.65 - punch * 0.45) + char_left * 0.16).normalized())
+			aim_bone_world(skel, r_arm, r_fore, (Vector3.DOWN * (0.55 - punch * 0.55) + char_right * 0.20 + fwd * (0.35 + punch * 0.90)).normalized(), false)
 		if l_arm >= 0 and l_fore >= 0 and l_hand >= 0:
-			aim_bone_world(skel, l_arm, l_fore, (Vector3.DOWN * 0.58 + char_left * 0.24 + fwd * (0.38 - stride * 0.25)).normalized())
-			aim_bone_world(skel, l_fore, l_hand, (fwd * 0.64 + Vector3.UP * 0.62 + char_right * 0.18).normalized())
+			aim_bone_world(skel, l_arm, l_fore, (Vector3.DOWN * 0.58 + char_left * 0.24 + fwd * (0.38 - stride * 0.25)).normalized(), false)
+		skel.force_update_all_bone_transforms()
+		if r_arm >= 0 and r_fore >= 0 and r_hand >= 0:
+			aim_bone_world(skel, r_fore, r_hand, (fwd * (0.62 + punch * 0.70) + Vector3.UP * (0.65 - punch * 0.45) + char_left * 0.16).normalized(), false)
+		if l_arm >= 0 and l_fore >= 0 and l_hand >= 0:
+			aim_bone_world(skel, l_fore, l_hand, (fwd * 0.64 + Vector3.UP * 0.62 + char_right * 0.18).normalized(), false)
 	elif is_knife or is_katana:
-		# Wide Diagonal Blade Slash ("কোপ"): wind-up up-right -> fierce diagonal cut across chest to low-left
 		var slash: float = sin(fire_pulse * PI)
 		var sweep: float = (fire_pulse - 0.5) * 2.0 if fire_pulse > 0.01 else 0.0
 		gun_dir = (fwd * (0.60 + slash * 0.75) + Vector3.UP * (0.65 - (1.0 - fire_pulse) * 0.85 * float(fire_pulse > 0.01)) + char_right * (0.42 - (1.0 - fire_pulse) * 1.15 * float(fire_pulse > 0.01))).normalized()
 		if r_arm >= 0 and r_fore >= 0 and r_hand >= 0:
-			aim_bone_world(skel, r_arm, r_fore, (Vector3.DOWN * (0.50 - slash * 0.35) + char_right * (0.32 - (1.0 - fire_pulse) * 0.75 * float(fire_pulse > 0.01)) + fwd * (0.45 + slash * 0.75)).normalized())
-			aim_bone_world(skel, r_fore, r_hand, (fwd * (0.72 + slash * 0.55) + Vector3.UP * (0.55 - sweep * 0.25) + char_left * (0.18 + slash * 0.45)).normalized())
+			aim_bone_world(skel, r_arm, r_fore, (Vector3.DOWN * (0.50 - slash * 0.35) + char_right * (0.32 - (1.0 - fire_pulse) * 0.75 * float(fire_pulse > 0.01)) + fwd * (0.45 + slash * 0.75)).normalized(), false)
 		if l_arm >= 0 and l_fore >= 0 and l_hand >= 0:
-			aim_bone_world(skel, l_arm, l_fore, (Vector3.DOWN * 0.72 + char_left * 0.30 + fwd * (0.18 - stride * 0.35)).normalized())
-			aim_bone_world(skel, l_fore, l_hand, (fwd * 0.48 + Vector3.UP * 0.50 + char_right * 0.22).normalized())
+			aim_bone_world(skel, l_arm, l_fore, (Vector3.DOWN * 0.72 + char_left * 0.30 + fwd * (0.18 - stride * 0.35)).normalized(), false)
+		skel.force_update_all_bone_transforms()
+		if r_arm >= 0 and r_fore >= 0 and r_hand >= 0:
+			aim_bone_world(skel, r_fore, r_hand, (fwd * (0.72 + slash * 0.55) + Vector3.UP * (0.55 - sweep * 0.25) + char_left * (0.18 + slash * 0.45)).normalized(), false)
+		if l_arm >= 0 and l_fore >= 0 and l_hand >= 0:
+			aim_bone_world(skel, l_fore, l_hand, (fwd * 0.48 + Vector3.UP * 0.50 + char_right * 0.22).normalized(), false)
 	elif is_jharu:
-		# Overhead Stick Whack ("লাঠির মত বারি"): raises stick high then smashes straight down!
 		var swing: float = sin(fire_pulse * PI) * 1.38
 		gun_dir = (Vector3.UP * (0.78 - swing * 1.05) + fwd * (0.42 + swing * 0.85) + char_right * (0.28 - swing * 0.35)).normalized()
 		if r_arm >= 0 and r_fore >= 0 and r_hand >= 0:
-			aim_bone_world(skel, r_arm, r_fore, (Vector3.DOWN * (0.62 - swing * 0.45) + char_right * 0.24 + fwd * (0.38 + swing * 0.72)).normalized())
-			aim_bone_world(skel, r_fore, r_hand, (fwd * (0.58 + swing * 0.55) + Vector3.UP * (0.65 - swing * 0.90) + char_right * 0.08).normalized())
+			aim_bone_world(skel, r_arm, r_fore, (Vector3.DOWN * (0.62 - swing * 0.45) + char_right * 0.24 + fwd * (0.38 + swing * 0.72)).normalized(), false)
 		if l_arm >= 0 and l_fore >= 0 and l_hand >= 0:
-			aim_bone_world(skel, l_arm, l_fore, (Vector3.DOWN * 0.74 + char_left * 0.28 - fwd * (stride * 0.45)).normalized())
-			aim_bone_world(skel, l_fore, l_hand, (Vector3.DOWN * 0.42 + char_left * 0.16 + fwd * (0.35 - stride * 0.35)).normalized())
+			aim_bone_world(skel, l_arm, l_fore, (Vector3.DOWN * 0.74 + char_left * 0.28 - fwd * (stride * 0.45)).normalized(), false)
+		skel.force_update_all_bone_transforms()
+		if r_arm >= 0 and r_fore >= 0 and r_hand >= 0:
+			aim_bone_world(skel, r_fore, r_hand, (fwd * (0.58 + swing * 0.55) + Vector3.UP * (0.65 - swing * 0.90) + char_right * 0.08).normalized(), false)
+		if l_arm >= 0 and l_fore >= 0 and l_hand >= 0:
+			aim_bone_world(skel, l_fore, l_hand, (Vector3.DOWN * 0.42 + char_left * 0.16 + fwd * (0.35 - stride * 0.35)).normalized(), false)
 	elif is_pistol:
 		gun_dir = (fwd * 0.92 + Vector3.UP * (clampf(aim_pitch, -0.45, 0.45) + kick + bounce)).normalized()
 		if r_arm >= 0 and r_fore >= 0 and r_hand >= 0:
-			aim_bone_world(skel, r_arm, r_fore, (fwd * 0.78 + Vector3.DOWN * 0.22 + char_right * 0.15).normalized())
-			aim_bone_world(skel, r_fore, r_hand, (fwd * 0.90 + Vector3.UP * (0.18 + aim_pitch * 0.6 + kick)).normalized())
+			aim_bone_world(skel, r_arm, r_fore, (fwd * 0.78 + Vector3.DOWN * 0.22 + char_right * 0.15).normalized(), false)
 		if l_arm >= 0 and l_fore >= 0 and l_hand >= 0:
-			aim_bone_world(skel, l_arm, l_fore, (Vector3.DOWN * 0.80 + char_left * 0.24 - fwd * (stride * 0.45)).normalized())
-			aim_bone_world(skel, l_fore, l_hand, (Vector3.DOWN * 0.45 + fwd * (0.32 - stride * 0.3)).normalized())
+			aim_bone_world(skel, l_arm, l_fore, (Vector3.DOWN * 0.80 + char_left * 0.24 - fwd * (stride * 0.45)).normalized(), false)
+		skel.force_update_all_bone_transforms()
+		if r_arm >= 0 and r_fore >= 0 and r_hand >= 0:
+			aim_bone_world(skel, r_fore, r_hand, (fwd * 0.90 + Vector3.UP * (0.18 + aim_pitch * 0.6 + kick)).normalized(), false)
+		if l_arm >= 0 and l_fore >= 0 and l_hand >= 0:
+			aim_bone_world(skel, l_fore, l_hand, (Vector3.DOWN * 0.45 + fwd * (0.32 - stride * 0.3)).normalized(), false)
 	else:
-		# Aim rifle cleanly forward toward crosshair direction while running/firing!
 		var aim_y: float = clampf(aim_pitch * 0.75, -0.45, 0.45) + kick * 0.45 + bounce * 0.4
 		var across: float = 0.18 if run_blend < 0.35 else 0.42
 		gun_dir = (fwd * 0.94 + char_left * across + Vector3.UP * aim_y).normalized()
 		if r_arm >= 0 and r_fore >= 0 and r_hand >= 0:
-			aim_bone_world(skel, r_arm, r_fore, (Vector3.DOWN * 0.62 + fwd * 0.58 + char_right * 0.18).normalized())
-			aim_bone_world(skel, r_fore, r_hand, (fwd * 0.84 + char_left * 0.30 + Vector3.UP * (0.22 + aim_y)).normalized())
+			aim_bone_world(skel, r_arm, r_fore, (Vector3.DOWN * 0.62 + fwd * 0.58 + char_right * 0.18).normalized(), false)
+			aim_bone_world(skel, r_fore, r_hand, (fwd * 0.84 + char_left * 0.30 + Vector3.UP * (0.22 + aim_y)).normalized(), true)
 
 	var grip_world: Vector3 = rig_node.global_position + Vector3(0.0, 1.15, 0.0) + fwd * 0.25
 	if gun_socket != null and is_instance_valid(gun_socket):
@@ -660,11 +679,10 @@ static func pose_combat_character(
 		gun_socket.look_at(gun_socket.global_position - gun_dir, up_v)
 
 	if not is_pistol and not is_jharu and not is_knife and not is_fists and not is_katana and l_arm >= 0 and l_fore >= 0 and l_hand >= 0:
-		skel.force_update_all_bone_transforms()
 		var foregrip_world: Vector3 = grip_world + gun_dir * fore_dist
 		var l_shoulder_w: Vector3 = skel.to_global(skel.get_bone_global_pose(l_arm).origin)
 		var elbow_target_w: Vector3 = l_shoulder_w.lerp(foregrip_world, 0.48) + Vector3(0.0, -0.22, 0.0) + char_left * 0.14
-		aim_bone_world(skel, l_arm, l_fore, (elbow_target_w - l_shoulder_w).normalized())
+		aim_bone_world(skel, l_arm, l_fore, (elbow_target_w - l_shoulder_w).normalized(), false)
 		skel.force_update_all_bone_transforms()
 		var l_elbow_w: Vector3 = skel.to_global(skel.get_bone_global_pose(l_fore).origin)
-		aim_bone_world(skel, l_fore, l_hand, (foregrip_world - l_elbow_w).normalized())
+		aim_bone_world(skel, l_fore, l_hand, (foregrip_world - l_elbow_w).normalized(), false)

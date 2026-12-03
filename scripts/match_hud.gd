@@ -16,7 +16,6 @@ signal play_again_pressed()
 signal return_lobby_pressed()
 signal settings_applied_midmatch()
 
-# All controllers use crisp 1:1 circular base sizes!
 const BASE_CTRL_SIZES := {
 	"joy": Vector2(144, 144),
 	"fire": Vector2(114, 114),
@@ -45,30 +44,30 @@ var _feed_t: float = 0.0
 var _gun_lbl: Label
 var _ammo_lbl: Label
 
-var _joy_panel: Panel
-var _joy_knob: Panel
-var _fire_btn: Button
-var _scope_btn: Button
-var _jump_btn: Button
-var _bomb_btn: Button
-var _bomb_cyc_btn: Button
-var _shield_btn: Button
-var _reload_btn: Button
-var _switch_btn: Button
-var _heal_btn: Button
-var _set_btn: Button
-var _item_btns: Dictionary = {}
+var _joy_panel: Control
+var _joy_knob: Control
+var _fire_pad: _RoundPad
+var _scope_pad: _RoundPad
+var _jump_pad: _RoundPad
+var _bomb_pad: _RoundPad
+var _bomb_cyc_pad: _RoundPad
+var _shield_pad: _RoundPad
+var _reload_pad: _RoundPad
+var _switch_pad: _RoundPad
+var _heal_pad: _RoundPad
+var _set_pad: _RoundPad
+var _eject_pad: _RoundPad
+var _chute_pad: _RoundPad
+var _item_pads: Dictionary = {}
 
-var _eject_btn: Button
-var _chute_btn: Button
-var _crosshair: Control
-var _combat_btns: Array[Control] = []
+var _crosshair: _CrosshairView
+var _combat_pads: Array[_RoundPad] = []
+var _all_tap_pads: Array[_RoundPad] = []
 var _layout_widgets: Dictionary = {}
 
-var _joy_touch_id: int = -1
+# Pure per-finger multi-touch registry: finger_index -> {"role": String, "pad": _RoundPad}
+var _touches: Dictionary = {}
 var _joy_center: Vector2 = Vector2.ZERO
-var _look_touch_id: int = -1
-var _fire_touch_id: int = -1
 var _fire_mouse_held: bool = false
 var _mouse_look: bool = false
 
@@ -100,14 +99,22 @@ func _process(delta: float) -> void:
 		if _feed_t <= 0.0:
 			_feed_lbl.visible = false
 
-	var kx: float = Input.get_axis("ui_left", "ui_right")
-	var ky: float = Input.get_axis("ui_down", "ui_up")
-	if Input.is_key_pressed(KEY_A): kx -= 1.0
-	if Input.is_key_pressed(KEY_D): kx += 1.0
-	if Input.is_key_pressed(KEY_W): ky += 1.0
-	if Input.is_key_pressed(KEY_S): ky -= 1.0
-	if _joy_touch_id == -1:
+	# Keyboard fallback when joystick is idle
+	if not _has_touch_role("joy"):
+		var kx: float = Input.get_axis("ui_left", "ui_right")
+		var ky: float = Input.get_axis("ui_down", "ui_up")
+		if Input.is_key_pressed(KEY_A): kx -= 1.0
+		if Input.is_key_pressed(KEY_D): kx += 1.0
+		if Input.is_key_pressed(KEY_W): ky += 1.0
+		if Input.is_key_pressed(KEY_S): ky -= 1.0
 		move_vec = Vector2(clampf(kx, -1.0, 1.0), clampf(ky, -1.0, 1.0))
+
+
+func _has_touch_role(role_name: String) -> bool:
+	for k in _touches.keys():
+		if str((_touches[k] as Dictionary).get("role", "")) == role_name:
+			return true
+	return false
 
 
 func _input(event: InputEvent) -> void:
@@ -120,8 +127,8 @@ func _input(event: InputEvent) -> void:
 		if k.keycode == KEY_SPACE:
 			jump_pressed.emit()
 		elif k.keycode == KEY_F:
-			if _eject_btn.visible: eject_pressed.emit()
-			elif _chute_btn.visible: open_chute_pressed.emit()
+			if _eject_pad.visible: eject_pressed.emit()
+			elif _chute_pad.visible: open_chute_pressed.emit()
 		elif k.keycode == KEY_R:
 			reload_pressed.emit()
 		elif k.keycode == KEY_Q:
@@ -135,70 +142,113 @@ func _input(event: InputEvent) -> void:
 		elif k.keycode == KEY_H:
 			medkit_pressed.emit()
 
+	# Pure multi-touch finger-index routing: Joystick + Swipe + Drag-Fire + Claw taps run simultaneously!
 	if event is InputEventScreenTouch:
 		var t := event as InputEventScreenTouch
 		if t.pressed:
-			# STRICT FIRE-ONLY HIT-TEST: bullets NEVER fire unless pressing inside _fire_btn
-			if _fire_btn.visible and _fire_btn.get_global_rect().grow(6.0).has_point(t.position):
-				_fire_touch_id = t.index
+			# 1. FIRE pad (strict hit-test, generous circular tolerance, supports hold + drag!)
+			if _fire_pad.visible and _fire_pad.hits_point(t.position, 10.0) and not _has_touch_role("fire"):
+				_touches[t.index] = {"role": "fire", "pad": _fire_pad}
+				_fire_pad.set_down(true)
 				is_firing_held = true
-			elif _joy_panel.visible and _joy_panel.get_global_rect().grow(32.0).has_point(t.position) and _joy_touch_id == -1:
-				_joy_touch_id = t.index
+			# 2. Left Movement Joystick
+			elif _joy_panel.visible and _joy_hits_point(t.position, 34.0) and not _has_touch_role("joy"):
+				_touches[t.index] = {"role": "joy", "pad": null}
 				_joy_center = _joy_panel.get_global_rect().get_center()
 				_update_joystick(t.position)
-			elif not _hits_button(t.position) and _look_touch_id == -1:
-				_look_touch_id = t.index
+			else:
+				# 3. Any circular tactical/action pad (works EVEN while walking & firing!)
+				var hit_pad: _RoundPad = _find_hit_pad(t.position)
+				if hit_pad != null:
+					_touches[t.index] = {"role": "btn", "pad": hit_pad}
+					hit_pad.set_down(true)
+					hit_pad.trigger()
+				elif not _has_touch_role("look"):
+					# 4. Empty area anywhere -> smooth 60 FPS Look / Camera Swipe
+					_touches[t.index] = {"role": "look", "pad": null}
 		else:
-			if t.index == _joy_touch_id:
-				_joy_touch_id = -1
-				move_vec = Vector2.ZERO
-				_center_joy_knob()
-			if t.index == _look_touch_id:
-				_look_touch_id = -1
-			if t.index == _fire_touch_id:
-				_fire_touch_id = -1
-				is_firing_held = (_fire_mouse_held and _fire_btn.visible)
+			if _touches.has(t.index):
+				var entry: Dictionary = _touches[t.index]
+				var role: String = str(entry.get("role", ""))
+				var pad: _RoundPad = entry.get("pad") as _RoundPad
+				_touches.erase(t.index)
+				if role == "joy":
+					move_vec = Vector2.ZERO
+					_center_joy_knob()
+				elif role == "fire":
+					if pad != null:
+						pad.set_down(false)
+					is_firing_held = _fire_mouse_held and _fire_pad.visible
+				elif role == "btn" and pad != null:
+					pad.set_down(false)
 
 	elif event is InputEventScreenDrag:
 		var d := event as InputEventScreenDrag
-		if d.index == _joy_touch_id:
-			_update_joystick(d.position)
-		elif d.index == _fire_touch_id:
-			# Free Fire Drag-Fire: swiping up/down/sideways while holding FIRE moves aim & bullets!
-			look_delta += d.relative * 1.15
-		elif d.index == _look_touch_id:
-			look_delta += d.relative
+		if _touches.has(d.index):
+			var role: String = str((_touches[d.index] as Dictionary).get("role", ""))
+			if role == "joy":
+				_update_joystick(d.position)
+			elif role == "fire":
+				# Free Fire Drag-Fire: swipe thumb up/down/sideways while holding FIRE!
+				look_delta += d.relative * 1.15
+			elif role == "look":
+				look_delta += d.relative
 
-	elif event is InputEventMouseButton:
+	# Ignore touch-emulated synthetic mouse events (device == -1) so multi-touch NEVER collides!
+	elif event is InputEventMouseButton and event.device != -1:
 		var mb := event as InputEventMouseButton
 		if mb.button_index == MOUSE_BUTTON_LEFT:
 			if mb.pressed:
-				if _fire_btn.visible and _fire_btn.get_global_rect().has_point(mb.position):
+				if _fire_pad.visible and _fire_pad.hits_point(mb.position, 6.0):
 					_fire_mouse_held = true
+					_fire_pad.set_down(true)
 					is_firing_held = true
-				elif mb.device != -1 and not _hits_button(mb.position):
-					_mouse_look = true
+				else:
+					var hp: _RoundPad = _find_hit_pad(mb.position)
+					if hp != null:
+						hp.set_down(true)
+						hp.trigger()
+					else:
+						_mouse_look = true
 			else:
 				_fire_mouse_held = false
+				_fire_pad.set_down(false)
 				_mouse_look = false
-				if _fire_touch_id == -1:
+				for p in _all_tap_pads:
+					p.set_down(false)
+				if not _has_touch_role("fire"):
 					is_firing_held = false
-		elif mb.button_index == MOUSE_BUTTON_RIGHT and mb.device != -1:
+		elif mb.button_index == MOUSE_BUTTON_RIGHT:
 			_mouse_look = mb.pressed
 
-	elif event is InputEventMouseMotion and (_mouse_look or _fire_mouse_held) and event.device != -1:
+	elif event is InputEventMouseMotion and event.device != -1 and (_mouse_look or _fire_mouse_held):
 		var mm := event as InputEventMouseMotion
 		look_delta += mm.relative
 
 
+func _find_hit_pad(pos: Vector2) -> _RoundPad:
+	for p in _all_tap_pads:
+		if p != null and p.visible and p != _fire_pad and p.hits_point(pos, 6.0):
+			return p
+	return null
+
+
+func _joy_hits_point(pos: Vector2, pad: float) -> bool:
+	var r := _joy_panel.get_global_rect()
+	return pos.distance_to(r.get_center()) <= (maxf(r.size.x, r.size.y) * 0.5 + pad)
+
+
 func _reset_touch_states() -> void:
-	_joy_touch_id = -1
-	_look_touch_id = -1
-	_fire_touch_id = -1
+	_touches.clear()
 	_fire_mouse_held = false
 	_mouse_look = false
 	is_firing_held = false
 	move_vec = Vector2.ZERO
+	if _fire_pad != null:
+		_fire_pad.set_down(false)
+	for p in _all_tap_pads:
+		if p != null:
+			p.set_down(false)
 	_center_joy_knob()
 
 
@@ -206,6 +256,11 @@ func consume_look_delta() -> Vector2:
 	var out: Vector2 = look_delta
 	look_delta = Vector2.ZERO
 	return out
+
+
+func flash_hit_marker(is_headshot: bool) -> void:
+	if _crosshair != null:
+		_crosshair.trigger_hit(is_headshot)
 
 
 func apply_hud_layout() -> void:
@@ -234,8 +289,8 @@ func apply_hud_layout() -> void:
 		ctrl.size = sz
 		ctrl.position = Vector2(nx * vp_sz.x - sz.x * 0.5, ny * vp_sz.y - sz.y * 0.5)
 		ctrl.modulate.a = al
-	if _bomb_btn != null and _bomb_cyc_btn != null:
-		_bomb_cyc_btn.position = _bomb_btn.position + Vector2(_bomb_btn.size.x * 0.5 - 24.0, -48.0)
+	if _bomb_pad != null and _bomb_cyc_pad != null:
+		_bomb_cyc_pad.position = _bomb_pad.position + Vector2(_bomb_pad.size.x * 0.5 - 23.0, -50.0)
 	_center_joy_knob()
 
 
@@ -253,21 +308,6 @@ func _update_joystick(pos: Vector2) -> void:
 		delta_v = delta_v.normalized() * max_r
 	_joy_knob.position = (_joy_panel.size - _joy_knob.size) * 0.5 + delta_v
 	move_vec = Vector2(delta_v.x / max_r, -delta_v.y / max_r)
-
-
-func _hits_button(pos: Vector2) -> bool:
-	for ctrl in _combat_btns:
-		if ctrl != null and ctrl.visible and ctrl.get_global_rect().has_point(pos):
-			return true
-	if _joy_panel != null and _joy_panel.visible and _joy_panel.get_global_rect().has_point(pos):
-		return true
-	if _set_btn != null and _set_btn.visible and _set_btn.get_global_rect().has_point(pos):
-		return true
-	if _eject_btn != null and _eject_btn.visible and _eject_btn.get_global_rect().has_point(pos):
-		return true
-	if _chute_btn != null and _chute_btn.visible and _chute_btn.get_global_rect().has_point(pos):
-		return true
-	return false
 
 
 func show_kill_feed(msg: String) -> void:
@@ -300,23 +340,22 @@ func update_hud(player: FighterActor, alive_cnt: int, phase_banner: String, p_ph
 		else:
 			_ammo_lbl.text = "%d / %d" % [player.ammo_in_mag, player.reserve_ammo]
 
-		# Update consumables circular badges
 		var short_names := {"steak": "STK\n100%", "mojo": "MOJO\n20%", "tiger": "TIGR\n30%", "herb": "HERB\n50%DR"}
-		for ck in _item_btns.keys():
-			var b := _item_btns[ck] as Button
+		for ck in _item_pads.keys():
+			var p := _item_pads[ck] as _RoundPad
 			var cnt: int = int(player.consumables.get(ck, 0))
-			b.text = "%s\n[%d]" % [short_names[ck], cnt]
+			p.set_text("%s\n[%d]" % [short_names[ck], cnt])
 
 		var active_c: String = player.active_consumable
 		var ac_cnt: int = int(player.consumables.get(active_c, 0))
-		_heal_btn.text = "%s\n[%d]" % [str(ArmoryDB.CONSUMABLES[active_c]["short"]), ac_cnt]
+		_heal_pad.set_text("%s\n[%d]" % [str(ArmoryDB.CONSUMABLES[active_c]["short"]), ac_cnt])
 
 		var b_spec: Dictionary = ArmoryDB.get_bomb_spec(player.active_bomb)
 		var b_short: String = str(b_spec["name"]).split(" ")[0]
-		_bomb_btn.text = "%s\n[%d]" % [b_short, int(player.bomb_bag.get(player.active_bomb, 0))]
-		_bomb_cyc_btn.text = "B ⇄\n(%d)" % player.get_total_bombs()
-		_shield_btn.text = "GLOO\n[%d]" % player.shields
-		_switch_btn.text = "GUN\n⇄" if player.has_any_gun() else "MELEE\n⇄"
+		_bomb_pad.set_text("%s\n[%d]" % [b_short, int(player.bomb_bag.get(player.active_bomb, 0))])
+		_bomb_cyc_pad.set_text("B ⇄\n(%d)" % player.get_total_bombs())
+		_shield_pad.set_text("GLOO\n[%d]" % player.shields)
+		_switch_pad.set_text("GUN\n⇄" if player.has_any_gun() else "MELEE\n⇄")
 
 		_minimap.update_data(player.global_position, player.yaw, zone_c, zone_r, next_c, next_r, plane_pos, p_phase == FighterActor.Phase.PLANE, bots)
 
@@ -325,15 +364,15 @@ func update_hud(player: FighterActor, alive_cnt: int, phase_banner: String, p_ph
 	var in_skydive: bool = (p_phase == FighterActor.Phase.SKYDIVE)
 	var can_combat: bool = (p_phase == FighterActor.Phase.WARMUP or p_phase == FighterActor.Phase.GROUND)
 	if not can_combat:
-		_fire_touch_id = -1
 		_fire_mouse_held = false
 		is_firing_held = false
-	_eject_btn.visible = in_plane
-	_chute_btn.visible = in_skydive
+		_fire_pad.set_down(false)
+	_eject_pad.visible = in_plane
+	_chute_pad.visible = in_skydive
 	_crosshair.visible = can_combat
 	_joy_panel.visible = not in_plane
-	for cb in _combat_btns:
-		cb.visible = can_combat
+	for cp in _combat_pads:
+		cp.visible = can_combat
 
 
 func show_end_screen(won: bool, rank: int, kills: int) -> void:
@@ -350,7 +389,7 @@ func _build_hud() -> void:
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(root)
 
-	# Top-Left Status Panel (Free Fire 200 HP + Armor + Herbal Shield Pill)
+	# Top-Left Status Panel
 	var tl := Panel.new()
 	tl.position = Vector2(20, 16)
 	tl.size = Vector2(264, 108)
@@ -366,28 +405,30 @@ func _build_hud() -> void:
 	tl.add_child(_kills_lbl)
 
 	tl.add_child(_at(_lbl("HP", 13, Color.WHITE), Vector2(14, 42)))
-	var hp_bg := ColorRect.new(); hp_bg.color = Color(0.18, 0.22, 0.28); hp_bg.position = Vector2(56, 42); hp_bg.size = Vector2(186, 16); tl.add_child(hp_bg)
-	_hp_fill = ColorRect.new(); _hp_fill.color = Color(0.24, 0.88, 0.42); _hp_fill.size = Vector2(186, 16); hp_bg.add_child(_hp_fill)
+	var hp_bg := ColorRect.new(); hp_bg.color = Color(0.18, 0.22, 0.28); hp_bg.position = Vector2(56, 42); hp_bg.size = Vector2(186, 16); hp_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE; tl.add_child(hp_bg)
+	_hp_fill = ColorRect.new(); _hp_fill.color = Color(0.24, 0.88, 0.42); _hp_fill.size = Vector2(186, 16); _hp_fill.mouse_filter = Control.MOUSE_FILTER_IGNORE; hp_bg.add_child(_hp_fill)
 	_hp_val_lbl = _lbl("200/200", 11, Color.WHITE)
 	_hp_val_lbl.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_hp_val_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	hp_bg.add_child(_hp_val_lbl)
 
 	tl.add_child(_at(_lbl("ARM", 12, Color(0.75, 0.85, 1.0)), Vector2(14, 68)))
-	var arm_bg := ColorRect.new(); arm_bg.color = Color(0.18, 0.22, 0.28); arm_bg.position = Vector2(56, 70); arm_bg.size = Vector2(186, 8); tl.add_child(arm_bg)
-	_armor_fill = ColorRect.new(); _armor_fill.color = Color(0.30, 0.74, 1.0); _armor_fill.size = Vector2(0, 8); arm_bg.add_child(_armor_fill)
+	var arm_bg := ColorRect.new(); arm_bg.color = Color(0.18, 0.22, 0.28); arm_bg.position = Vector2(56, 70); arm_bg.size = Vector2(186, 8); arm_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE; tl.add_child(arm_bg)
+	_armor_fill = ColorRect.new(); _armor_fill.color = Color(0.30, 0.74, 1.0); _armor_fill.size = Vector2(0, 8); _armor_fill.mouse_filter = Control.MOUSE_FILTER_IGNORE; arm_bg.add_child(_armor_fill)
 
 	_buff_lbl = _lbl("HERB SHIELD -50% DMG · 60s", 12, Color(0.35, 1.0, 0.50))
 	_buff_lbl.position = Vector2(14, 84)
 	_buff_lbl.visible = false
 	tl.add_child(_buff_lbl)
 
-	# Round Settings Button
-	_set_btn = _round_btn("SET", Vector2(292, 16), Vector2(54, 54), Color(0.14, 0.20, 0.30, 0.92), Color(1.0, 0.78, 0.24), func() -> void:
+	# Round Settings Pad
+	_set_pad = _RoundPad.new("SET", Color(0.14, 0.20, 0.30, 0.92), Color(1.0, 0.78, 0.24), 13, func() -> void:
 		if _settings_overlay != null:
 			_settings_overlay.open_settings("controls")
 	)
-	root.add_child(_set_btn)
+	_set_pad.position = Vector2(292, 16)
+	_set_pad.size = Vector2(54, 54)
+	root.add_child(_set_pad)
 
 	# Top-Center Phase Banner & Kill Feed
 	var tc := Panel.new()
@@ -418,21 +459,15 @@ func _build_hud() -> void:
 	root.add_child(map_box)
 	_minimap = _MinimapView.new()
 	_minimap.position = Vector2(6, 6); _minimap.size = Vector2(164, 164)
+	_minimap.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	map_box.add_child(_minimap)
 
-	# Center Crosshair
-	_crosshair = Control.new()
+	# Center Crosshair with Hit-Marker Feedback
+	_crosshair = _CrosshairView.new()
 	_crosshair.anchor_left = 0.5; _crosshair.anchor_top = 0.5
-	_crosshair.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(_crosshair)
-	for pt in [Vector2(-12, -1), Vector2(4, -1), Vector2(-1, -12), Vector2(-1, 4)]:
-		var line := ColorRect.new()
-		line.color = Color(1.0, 1.0, 1.0, 0.90)
-		line.position = pt
-		line.size = Vector2(8, 2) if absf(pt.y) < 3 else Vector2(2, 8)
-		_crosshair.add_child(line)
 
-	# Bottom-Center Weapon Readout + 4 Round Desi Consumables (Steak, Mojo, Tiger, Herb)
+	# Bottom-Center Weapon Readout
 	var w_bar := Panel.new()
 	w_bar.anchor_left = 0.5; w_bar.anchor_right = 0.5; w_bar.anchor_top = 1.0; w_bar.anchor_bottom = 1.0
 	w_bar.offset_left = -148; w_bar.offset_right = 148; w_bar.offset_top = -126; w_bar.offset_bottom = -70
@@ -448,12 +483,13 @@ func _build_hud() -> void:
 	_ammo_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	w_bar.add_child(_ammo_lbl)
 
-	# Quick Consumable Row (Round Circular Pads) directly above bottom bar
+	# 4 Round Desi Consumables Row (True Multi-Touch Pads)
 	var cons_row := HBoxContainer.new()
 	cons_row.anchor_left = 0.5; cons_row.anchor_right = 0.5; cons_row.anchor_top = 1.0; cons_row.anchor_bottom = 1.0
 	cons_row.offset_left = -140; cons_row.offset_right = 140; cons_row.offset_top = -194; cons_row.offset_bottom = -134
 	cons_row.alignment = BoxContainer.ALIGNMENT_CENTER
 	cons_row.add_theme_constant_override("separation", 10)
+	cons_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(cons_row)
 	var item_defs := [
 		{"id": "steak", "bg": Color(0.68, 0.24, 0.12, 0.92), "br": Color(1.0, 0.72, 0.35)},
@@ -463,19 +499,13 @@ func _build_hud() -> void:
 	]
 	for id_d in item_defs:
 		var ck: String = str(id_d["id"])
-		var ib := Button.new()
-		ib.text = ck.to_upper()
-		ib.custom_minimum_size = Vector2(58, 58)
-		ib.focus_mode = Control.FOCUS_NONE
-		ib.add_theme_font_size_override("font_size", 10)
-		ib.add_theme_stylebox_override("normal", _round_style(id_d["bg"] as Color, id_d["br"] as Color))
-		ib.add_theme_stylebox_override("hover", _round_style((id_d["bg"] as Color).lightened(0.15), Color.WHITE))
-		ib.pressed.connect(func() -> void: consume_pressed.emit(ck))
-		cons_row.add_child(ib)
-		_item_btns[ck] = ib
-		_combat_btns.append(ib)
+		var ip := _RoundPad.new(ck.to_upper(), id_d["bg"] as Color, id_d["br"] as Color, 10, func() -> void: consume_pressed.emit(ck))
+		ip.custom_minimum_size = Vector2(58, 58)
+		cons_row.add_child(ip)
+		_item_pads[ck] = ip
+		_combat_pads.append(ip)
 
-	# Circular / Round Touch Joystick
+	# Circular Touch Joystick
 	_joy_panel = Panel.new()
 	_joy_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_joy_panel.add_theme_stylebox_override("panel", _round_style(Color(0.08, 0.12, 0.20, 0.55), Color(1.0, 1.0, 1.0, 0.45)))
@@ -485,66 +515,52 @@ func _build_hud() -> void:
 	_joy_knob.add_theme_stylebox_override("panel", _round_style(Color(1.0, 0.78, 0.22, 0.92), Color.WHITE))
 	_joy_panel.add_child(_joy_knob)
 
-	# ALL Circular / Round Combat Buttons!
-	_fire_btn = Button.new()
-	_fire_btn.text = "FIRE"
-	_fire_btn.focus_mode = Control.FOCUS_NONE
-	_fire_btn.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_fire_btn.add_theme_stylebox_override("normal", _round_style(Color(0.88, 0.16, 0.14, 0.94), Color(1.0, 0.76, 0.28)))
-	_fire_btn.add_theme_font_size_override("font_size", 20)
-	root.add_child(_fire_btn)
+	# Circular Multi-Touch Combat Pads
+	_fire_pad = _RoundPad.new("FIRE", Color(0.88, 0.16, 0.14, 0.94), Color(1.0, 0.76, 0.28), 20, Callable())
+	_scope_pad = _RoundPad.new("SCOPE", Color(0.14, 0.42, 0.78, 0.90), Color(0.55, 0.86, 1.0), 12, func() -> void: scope_toggled.emit())
+	_jump_pad = _RoundPad.new("JUMP", Color(0.18, 0.24, 0.34, 0.90), Color(0.75, 0.85, 1.0), 12, func() -> void: jump_pressed.emit())
+	_bomb_pad = _RoundPad.new("FRAG\n[2]", Color(0.88, 0.42, 0.10, 0.92), Color(1.0, 0.84, 0.42), 11, func() -> void: bomb_pressed.emit())
+	_bomb_cyc_pad = _RoundPad.new("B ⇄", Color(0.24, 0.20, 0.14, 0.92), Color(1.0, 0.76, 0.28), 10, func() -> void: bomb_cycle_pressed.emit())
+	_bomb_cyc_pad.size = Vector2(46, 46)
+	_shield_pad = _RoundPad.new("GLOO\n[2]", Color(0.10, 0.60, 0.86, 0.92), Color(0.65, 0.95, 1.0), 11, func() -> void: shield_pressed.emit())
+	_reload_pad = _RoundPad.new("RELOAD", Color(0.16, 0.22, 0.34, 0.90), Color(0.95, 0.76, 0.22), 11, func() -> void: reload_pressed.emit())
+	_switch_pad = _RoundPad.new("GUN\n⇄", Color(0.24, 0.34, 0.52, 0.92), Color(0.65, 0.85, 1.0), 12, func() -> void: switch_gun_pressed.emit())
+	_heal_pad = _RoundPad.new("HEAL", Color(0.16, 0.52, 0.26, 0.92), Color(0.55, 1.0, 0.70), 11, func() -> void: medkit_pressed.emit())
 
-	_scope_btn = _round_action("SCOPE", Color(0.14, 0.42, 0.78, 0.90), Color(0.55, 0.86, 1.0), func() -> void: scope_toggled.emit())
-	_jump_btn = _round_action("JUMP", Color(0.18, 0.24, 0.34, 0.90), Color(0.75, 0.85, 1.0), func() -> void: jump_pressed.emit())
-	_bomb_btn = _round_action("FRAG\n[2]", Color(0.88, 0.42, 0.10, 0.92), Color(1.0, 0.84, 0.42), func() -> void: bomb_pressed.emit())
-	_bomb_cyc_btn = _round_action("B ⇄", Color(0.24, 0.20, 0.14, 0.92), Color(1.0, 0.76, 0.28), func() -> void: bomb_cycle_pressed.emit())
-	_bomb_cyc_btn.size = Vector2(46, 46)
-	_shield_btn = _round_action("GLOO\n[2]", Color(0.10, 0.60, 0.86, 0.92), Color(0.65, 0.95, 1.0), func() -> void: shield_pressed.emit())
-	_reload_btn = _round_action("RELOAD", Color(0.16, 0.22, 0.34, 0.90), Color(0.95, 0.76, 0.22), func() -> void: reload_pressed.emit())
-	_switch_btn = _round_action("GUN\n⇄", Color(0.24, 0.34, 0.52, 0.92), Color(0.65, 0.85, 1.0), func() -> void: switch_gun_pressed.emit())
-	_heal_btn = _round_action("HEAL", Color(0.16, 0.52, 0.26, 0.92), Color(0.55, 1.0, 0.70), func() -> void: medkit_pressed.emit())
+	for p in [_fire_pad, _scope_pad, _jump_pad, _bomb_pad, _bomb_cyc_pad, _shield_pad, _reload_pad, _switch_pad, _heal_pad]:
+		root.add_child(p)
 
-	for btn in [_scope_btn, _jump_btn, _bomb_btn, _bomb_cyc_btn, _shield_btn, _reload_btn, _switch_btn, _heal_btn]:
-		root.add_child(btn)
-
-	_combat_btns.append_array([_fire_btn, _scope_btn, _jump_btn, _bomb_btn, _bomb_cyc_btn, _shield_btn, _reload_btn, _switch_btn, _heal_btn])
+	_combat_pads.append_array([_fire_pad, _scope_pad, _jump_pad, _bomb_pad, _bomb_cyc_pad, _shield_pad, _reload_pad, _switch_pad, _heal_pad])
 	_layout_widgets = {
 		"joy": _joy_panel,
-		"fire": _fire_btn,
-		"scope": _scope_btn,
-		"jump": _jump_btn,
-		"bomb": _bomb_btn,
-		"shield": _shield_btn,
-		"reload": _reload_btn,
-		"gun_switch": _switch_btn,
-		"heal": _heal_btn,
+		"fire": _fire_pad,
+		"scope": _scope_pad,
+		"jump": _jump_pad,
+		"bomb": _bomb_pad,
+		"shield": _shield_pad,
+		"reload": _reload_pad,
+		"gun_switch": _switch_pad,
+		"heal": _heal_pad,
 	}
 
-	# Contextual Plane EJECT & Skydive OPEN PARACHUTE Circular-Pill Buttons
-	_eject_btn = Button.new()
-	_eject_btn.text = "JUMP / EJECT"
-	_eject_btn.focus_mode = Control.FOCUS_NONE
-	_eject_btn.anchor_left = 1.0; _eject_btn.anchor_right = 1.0; _eject_btn.anchor_top = 1.0; _eject_btn.anchor_bottom = 1.0
-	_eject_btn.offset_left = -226; _eject_btn.offset_right = -36; _eject_btn.offset_top = -150; _eject_btn.offset_bottom = -64
-	_eject_btn.add_theme_stylebox_override("normal", _round_style(Color(1.0, 0.74, 0.08), Color.WHITE))
-	_eject_btn.add_theme_color_override("font_color", Color(0.08, 0.08, 0.10))
-	_eject_btn.add_theme_font_size_override("font_size", 22)
-	_eject_btn.pressed.connect(func() -> void: eject_pressed.emit())
-	_eject_btn.visible = false
-	root.add_child(_eject_btn)
+	# Plane EJECT & Skydive CHUTE Multi-Touch Pads
+	_eject_pad = _RoundPad.new("EJECT", Color(1.0, 0.74, 0.08), Color.WHITE, 19, func() -> void: eject_pressed.emit())
+	_eject_pad.text_color = Color(0.08, 0.08, 0.10)
+	_eject_pad.anchor_left = 1.0; _eject_pad.anchor_right = 1.0; _eject_pad.anchor_top = 1.0; _eject_pad.anchor_bottom = 1.0
+	_eject_pad.offset_left = -168; _eject_pad.offset_right = -44; _eject_pad.offset_top = -170; _eject_pad.offset_bottom = -46
+	_eject_pad.visible = false
+	root.add_child(_eject_pad)
 
-	_chute_btn = Button.new()
-	_chute_btn.text = "OPEN CHUTE"
-	_chute_btn.focus_mode = Control.FOCUS_NONE
-	_chute_btn.anchor_left = 1.0; _chute_btn.anchor_right = 1.0; _chute_btn.anchor_top = 1.0; _chute_btn.anchor_bottom = 1.0
-	_chute_btn.offset_left = -226; _chute_btn.offset_right = -36; _chute_btn.offset_top = -150; _chute_btn.offset_bottom = -64
-	_chute_btn.add_theme_stylebox_override("normal", _round_style(Color(0.14, 0.62, 0.92), Color.WHITE))
-	_chute_btn.add_theme_font_size_override("font_size", 20)
-	_chute_btn.pressed.connect(func() -> void: open_chute_pressed.emit())
-	_chute_btn.visible = false
-	root.add_child(_chute_btn)
+	_chute_pad = _RoundPad.new("OPEN\nCHUTE", Color(0.14, 0.62, 0.92), Color.WHITE, 16, func() -> void: open_chute_pressed.emit())
+	_chute_pad.anchor_left = 1.0; _chute_pad.anchor_right = 1.0; _chute_pad.anchor_top = 1.0; _chute_pad.anchor_bottom = 1.0
+	_chute_pad.offset_left = -168; _chute_pad.offset_right = -44; _chute_pad.offset_top = -170; _chute_pad.offset_bottom = -46
+	_chute_pad.visible = false
+	root.add_child(_chute_pad)
 
-	# End-of-Match Overlay
+	_all_tap_pads.append_array(_combat_pads)
+	_all_tap_pads.append_array([_set_pad, _eject_pad, _chute_pad])
+
+	# End-of-Match Overlay (Uses real Godot Buttons cleanly since touches reset on end screen)
 	_end_overlay = Panel.new()
 	_end_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_end_overlay.add_theme_stylebox_override("panel", _panel_style(Color(0.03, 0.05, 0.10, 0.86), Color(1.0, 0.76, 0.18)))
@@ -558,48 +574,35 @@ func _build_hud() -> void:
 	_end_overlay.add_child(_end_title)
 
 	_end_sub = _lbl("KILLS: 0", 22, Color.WHITE)
-	_end_sub.anchor_left = 0.5; _end_sub.anchor_right = 0.5; _end_title.anchor_top = 0.45
-	_end_sub.anchor_top = 0.45
+	_end_sub.anchor_left = 0.5; _end_sub.anchor_right = 0.5; _end_sub.anchor_top = 0.45
 	_end_sub.offset_left = -360; _end_sub.offset_right = 360; _end_sub.offset_bottom = 40
 	_end_sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_end_overlay.add_child(_end_sub)
 
-	var again_b := _round_btn("PLAY AGAIN", Vector2.ZERO, Vector2(210, 58), Color(1.0, 0.74, 0.10), Color.WHITE, func() -> void: play_again_pressed.emit())
-	again_b.add_theme_color_override("font_color", Color.BLACK)
+	var again_b := _menu_btn("PLAY AGAIN", Color(1.0, 0.74, 0.10), Color.BLACK, func() -> void: play_again_pressed.emit())
 	again_b.anchor_left = 0.5; again_b.anchor_right = 0.5; again_b.anchor_top = 0.60
 	again_b.offset_left = -225; again_b.offset_right = -15; again_b.offset_bottom = 58
 	_end_overlay.add_child(again_b)
 
-	var lob_b := _round_btn("RETURN TO LOBBY", Vector2.ZERO, Vector2(210, 58), Color(0.18, 0.28, 0.44), Color.WHITE, func() -> void: return_lobby_pressed.emit())
+	var lob_b := _menu_btn("RETURN TO LOBBY", Color(0.18, 0.28, 0.44), Color.WHITE, func() -> void: return_lobby_pressed.emit())
 	lob_b.anchor_left = 0.5; lob_b.anchor_right = 0.5; lob_b.anchor_top = 0.60
 	lob_b.offset_left = 15; lob_b.offset_right = 225; lob_b.offset_bottom = 58
 	_end_overlay.add_child(lob_b)
 
 
-func _round_action(txt: String, bg: Color, border_col: Color, cb: Callable) -> Button:
+func _menu_btn(txt: String, bg: Color, fg: Color, cb: Callable) -> Button:
 	var b := Button.new()
 	b.text = txt
-	b.focus_mode = Control.FOCUS_NONE
-	b.add_theme_stylebox_override("normal", _round_style(bg, border_col))
-	b.add_theme_stylebox_override("hover", _round_style(bg.lightened(0.12), border_col))
-	b.add_theme_stylebox_override("pressed", _round_style(bg.darkened(0.15), Color.WHITE))
-	b.add_theme_font_size_override("font_size", 12)
-	b.pressed.connect(cb)
-	return b
-
-
-func _round_btn(txt: String, pos: Vector2, sz: Vector2, bg: Color, br: Color, cb: Callable) -> Button:
-	var b := Button.new()
-	b.text = txt; b.position = pos; b.size = sz
-	b.focus_mode = Control.FOCUS_NONE
-	b.add_theme_stylebox_override("normal", _round_style(bg, br))
-	b.add_theme_font_size_override("font_size", 13)
+	b.add_theme_stylebox_override("normal", _round_style(bg, Color.WHITE))
+	b.add_theme_color_override("font_color", fg)
+	b.add_theme_font_size_override("font_size", 16)
 	b.pressed.connect(cb)
 	return b
 
 
 func _lbl(txt: String, sz: int, col: Color) -> Label:
 	var l := Label.new(); l.text = txt
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	l.add_theme_font_size_override("font_size", sz)
 	l.add_theme_color_override("font_color", col)
 	return l
@@ -623,6 +626,91 @@ func _panel_style(bg: Color, br: Color) -> StyleBoxFlat:
 	sb.bg_color = bg; sb.border_color = br
 	sb.set_border_width_all(2); sb.set_corner_radius_all(12)
 	return sb
+
+
+class _RoundPad extends Control:
+	var label_txt: String = ""
+	var bg_col: Color = Color.GRAY
+	var br_col: Color = Color.WHITE
+	var text_color: Color = Color.WHITE
+	var font_sz: int = 12
+	var is_down: bool = false
+	var _cb: Callable
+
+	func _init(p_txt: String, p_bg: Color, p_br: Color, p_fs: int, p_cb: Callable) -> void:
+		label_txt = p_txt
+		bg_col = p_bg
+		br_col = p_br
+		font_sz = p_fs
+		_cb = p_cb
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+	func set_text(t: String) -> void:
+		if label_txt != t:
+			label_txt = t
+			queue_redraw()
+
+	func set_down(v: bool) -> void:
+		if is_down != v:
+			is_down = v
+			queue_redraw()
+
+	func trigger() -> void:
+		if _cb.is_valid():
+			_cb.call()
+
+	func hits_point(pos: Vector2, extra: float = 0.0) -> bool:
+		var r := get_global_rect()
+		return pos.distance_to(r.get_center()) <= (maxf(r.size.x, r.size.y) * 0.5 + extra)
+
+	func _draw() -> void:
+		var r: float = minf(size.x, size.y) * 0.5
+		if r <= 1.0:
+			return
+		var c := size * 0.5
+		var fill_c: Color = bg_col.lightened(0.28) if is_down else bg_col
+		var edge_c: Color = Color.WHITE if is_down else br_col
+		draw_circle(c, r, fill_c)
+		draw_arc(c, r - 1.5, 0.0, TAU, 36, edge_c, 3.2 if is_down else 2.5)
+		var f: Font = ThemeDB.fallback_font
+		var lines := label_txt.split("\n")
+		var line_h: float = float(font_sz) * 1.18
+		var y0: float = c.y - (float(lines.size() - 1) * line_h * 0.5) + float(font_sz) * 0.36
+		for i in lines.size():
+			var ln: String = lines[i]
+			var tw: float = f.get_string_size(ln, HORIZONTAL_ALIGNMENT_LEFT, -1, font_sz).x
+			draw_string(f, Vector2(c.x - tw * 0.5, y0 + float(i) * line_h), ln, HORIZONTAL_ALIGNMENT_LEFT, -1, font_sz, text_color)
+
+
+class _CrosshairView extends Control:
+	var hit_t: float = 0.0
+	var hit_hs: bool = false
+
+	func _init() -> void:
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+	func trigger_hit(is_hs: bool) -> void:
+		hit_t = 0.22
+		hit_hs = is_hs
+		queue_redraw()
+
+	func _process(delta: float) -> void:
+		if hit_t > 0.0:
+			hit_t = maxf(0.0, hit_t - delta)
+			queue_redraw()
+
+	func _draw() -> void:
+		var col := Color(1.0, 1.0, 1.0, 0.92)
+		draw_rect(Rect2(-13, -1, 8, 2), col)
+		draw_rect(Rect2(5, -1, 8, 2), col)
+		draw_rect(Rect2(-1, -13, 2, 8), col)
+		draw_rect(Rect2(-1, 5, 2, 8), col)
+		if hit_t > 0.0:
+			var hc := Color(1.0, 0.22, 0.16, minf(1.0, hit_t * 5.0)) if hit_hs else Color(1.0, 0.85, 0.22, minf(1.0, hit_t * 5.0))
+			draw_line(Vector2(-10, -10), Vector2(-4, -4), hc, 2.2)
+			draw_line(Vector2(4, 4), Vector2(10, 10), hc, 2.2)
+			draw_line(Vector2(10, -10), Vector2(4, -4), hc, 2.2)
+			draw_line(Vector2(-4, 4), Vector2(-10, 10), hc, 2.2)
 
 
 class _MinimapView extends Control:

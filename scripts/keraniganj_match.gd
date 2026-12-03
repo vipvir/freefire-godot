@@ -589,7 +589,9 @@ func _update_hud_banner() -> void:
 		_hud.show_end_screen(true, 1, _player.kills)
 
 
-func _on_melee_swung(_attacker: FighterActor, origin: Vector3, dir: Vector3, w_id: String, did_hit: bool) -> void:
+func _on_melee_swung(attacker: FighterActor, origin: Vector3, dir: Vector3, w_id: String, did_hit: bool) -> void:
+	if attacker == _player and did_hit:
+		_hud.flash_hit_marker(false)
 	# Pure melee arc/whack visual — NO bullets!
 	var arc := MeshInstance3D.new()
 	var sp := ArmoryDB.get_weapon(w_id)
@@ -623,7 +625,9 @@ func _on_melee_swung(_attacker: FighterActor, origin: Vector3, dir: Vector3, w_i
 	_tracers.append({"node": arc, "ttl": 0.14})
 
 
-func _on_shot_fired(_shooter: FighterActor, origin: Vector3, hit_pos: Vector3, _did_hit: bool) -> void:
+func _on_shot_fired(shooter: FighterActor, origin: Vector3, hit_pos: Vector3, did_hit: bool) -> void:
+	if shooter == _player and did_hit:
+		_hud.flash_hit_marker(false)
 	var seg: Vector3 = hit_pos - origin
 	var len_s: float = seg.length()
 	if len_s < 0.2:

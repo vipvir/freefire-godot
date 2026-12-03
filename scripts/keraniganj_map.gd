@@ -106,9 +106,10 @@ func _build_sky_and_lighting() -> void:
 	sun.light_color = Color(1.0, 0.92, 0.80)
 	sun.light_energy = 1.65
 	sun.shadow_enabled = true
-	sun.directional_shadow_max_distance = 65.0
-	sun.shadow_bias = 0.05
-	sun.shadow_normal_bias = 1.8
+	sun.directional_shadow_max_distance = 52.0
+	sun.directional_shadow_blend_splits = false
+	sun.shadow_bias = 0.04
+	sun.shadow_normal_bias = 1.6
 	sun.rotation_degrees = Vector3(-42.0, 32.0, 0.0)
 	add_child(sun)
 
