@@ -34,11 +34,12 @@ static var _sfx_cache: Dictionary = {}
 static func default_hud_layout() -> Dictionary:
 	return {
 		"joy":        {"nx": 0.09, "ny": 0.78, "scale": 1.0, "alpha": 0.85, "label": "JOYSTICK"},
-		"fire":       {"nx": 0.91, "ny": 0.78, "scale": 1.0, "alpha": 0.94, "label": "FIRE"},
-		"scope":      {"nx": 0.81, "ny": 0.64, "scale": 1.0, "alpha": 0.90, "label": "SCOPE"},
-		"jump":       {"nx": 0.81, "ny": 0.83, "scale": 1.0, "alpha": 0.90, "label": "JUMP"},
-		"bomb":       {"nx": 0.71, "ny": 0.79, "scale": 1.0, "alpha": 0.92, "label": "BOMB"},
-		"shield":     {"nx": 0.71, "ny": 0.62, "scale": 1.0, "alpha": 0.92, "label": "SHIELD"},
+		"fire":       {"nx": 0.91, "ny": 0.77, "scale": 1.0, "alpha": 0.94, "label": "FIRE"},
+		"scope":      {"nx": 0.80, "ny": 0.62, "scale": 1.0, "alpha": 0.90, "label": "SCOPE"},
+		"jump":       {"nx": 0.80, "ny": 0.75, "scale": 1.0, "alpha": 0.90, "label": "JUMP"},
+		"crouch":     {"nx": 0.80, "ny": 0.89, "scale": 1.0, "alpha": 0.90, "label": "CROUCH"},
+		"bomb":       {"nx": 0.70, "ny": 0.78, "scale": 1.0, "alpha": 0.92, "label": "BOMB"},
+		"shield":     {"nx": 0.70, "ny": 0.62, "scale": 1.0, "alpha": 0.92, "label": "SHIELD"},
 		"reload":     {"nx": 0.44, "ny": 0.88, "scale": 1.0, "alpha": 0.90, "label": "RELOAD"},
 		"gun_switch": {"nx": 0.52, "ny": 0.88, "scale": 1.0, "alpha": 0.90, "label": "GUN SW"},
 		"heal":       {"nx": 0.60, "ny": 0.88, "scale": 1.0, "alpha": 0.90, "label": "MEDKIT"},
@@ -135,18 +136,47 @@ static func _get_or_make_sfx(kind: String) -> AudioStreamWAV:
 	if _sfx_cache.has(kind):
 		return _sfx_cache[kind] as AudioStreamWAV
 	var rate := 22050
-	var dur: float = 0.16 if kind in ["gun", "jharu", "knife", "fist"] else (0.45 if kind == "boom" else (0.28 if kind == "shield" else 0.06))
+	var dur: float = 0.08
+	if kind == "boom": dur = 0.48
+	elif kind == "sniper": dur = 0.34
+	elif kind == "shotgun": dur = 0.24
+	elif kind in ["gun", "ar", "pistol", "jharu", "knife", "fist", "reload"]: dur = 0.16
+	elif kind == "smg": dur = 0.11
+	elif kind == "shield": dur = 0.28
+	elif kind == "hit_head": dur = 0.14
 	var count: int = int(float(rate) * dur)
 	var data := PackedByteArray()
 	data.resize(count * 2)
 	for i in count:
 		var t: float = float(i) / float(rate)
-		var env: float = exp(-t * (22.0 if kind != "boom" else 7.5))
+		var env: float = exp(-t * (22.0 if kind != "boom" else 7.0))
 		var sample: float = 0.0
-		if kind == "gun":
-			sample = (randf_range(-1.0, 1.0) * 0.75 + sin(TAU * 135.0 * t * exp(-t * 8.0)) * 0.45) * env
+		if kind == "sniper":
+			var e_sn: float = exp(-t * 10.5)
+			sample = (randf_range(-1.0, 1.0) * exp(-t * 28.0) * 0.85 + sin(TAU * 92.0 * t * exp(-t * 5.0)) * 0.65 + sin(TAU * 420.0 * t) * exp(-t * 32.0) * 0.35) * e_sn
+		elif kind == "shotgun":
+			var e_sg: float = exp(-t * 15.0)
+			sample = (randf_range(-1.0, 1.0) * 0.92 + sin(TAU * 82.0 * t * exp(-t * 7.0)) * 0.72) * e_sg
+		elif kind == "smg":
+			var e_sm: float = exp(-t * 34.0)
+			sample = (randf_range(-1.0, 1.0) * 0.62 + sin(TAU * 220.0 * t * exp(-t * 10.0)) * 0.42) * e_sm
+		elif kind == "pistol":
+			var e_ps: float = exp(-t * 26.0)
+			sample = (randf_range(-1.0, 1.0) * 0.68 + sin(TAU * 260.0 * t * exp(-t * 11.0)) * 0.48) * e_ps
+		elif kind == "gun" or kind == "ar":
+			sample = (randf_range(-1.0, 1.0) * 0.75 + sin(TAU * 145.0 * t * exp(-t * 8.0)) * 0.50) * env
+		elif kind == "hit_head":
+			# Crisp unmistakable metallic DING on headshot!
+			var e_hd: float = exp(-t * 24.0)
+			sample = (sin(TAU * 1480.0 * t) * 0.58 + sin(TAU * 2220.0 * t) * 0.35 + sin(TAU * 980.0 * t) * 0.25) * e_hd
+		elif kind == "hit_body":
+			var e_hb: float = exp(-t * 44.0)
+			sample = (randf_range(-1.0, 1.0) * 0.45 + sin(TAU * 185.0 * t) * 0.60) * e_hb
+		elif kind == "reload":
+			var click_env: float = exp(-t * 48.0) + exp(-absf(t - 0.085) * 55.0)
+			sample = (randf_range(-0.3, 0.3) + sin(TAU * 940.0 * t) * 0.45) * minf(1.0, click_env) * 0.65
 		elif kind == "boom":
-			sample = (randf_range(-1.0, 1.0) * 0.65 + sin(TAU * 62.0 * t) * 0.55) * env
+			sample = (randf_range(-1.0, 1.0) * 0.68 + sin(TAU * 58.0 * t) * 0.58) * env
 		elif kind == "jharu" or kind == "knife":
 			sample = (randf_range(-1.0, 1.0) * 0.4 + sin(TAU * 360.0 * t * (1.0 - t * 2.0)) * 0.5) * env
 		elif kind == "fist":

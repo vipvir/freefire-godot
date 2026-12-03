@@ -12,6 +12,7 @@ signal bomb_cycle_pressed()
 signal shield_pressed()
 signal scope_toggled()
 signal jump_pressed()
+signal crouch_pressed()
 signal play_again_pressed()
 signal return_lobby_pressed()
 signal settings_applied_midmatch()
@@ -20,12 +21,13 @@ const BASE_CTRL_SIZES := {
 	"joy": Vector2(144, 144),
 	"fire": Vector2(114, 114),
 	"scope": Vector2(78, 78),
-	"jump": Vector2(76, 76),
-	"bomb": Vector2(76, 76),
-	"shield": Vector2(76, 76),
-	"reload": Vector2(72, 72),
-	"gun_switch": Vector2(82, 82),
-	"heal": Vector2(74, 74),
+	"jump": Vector2(74, 74),
+	"crouch": Vector2(70, 70),
+	"bomb": Vector2(74, 74),
+	"shield": Vector2(74, 74),
+	"reload": Vector2(70, 70),
+	"gun_switch": Vector2(80, 80),
+	"heal": Vector2(72, 72),
 }
 
 var move_vec: Vector2 = Vector2.ZERO
@@ -49,6 +51,7 @@ var _joy_knob: Control
 var _fire_pad: _RoundPad
 var _scope_pad: _RoundPad
 var _jump_pad: _RoundPad
+var _crouch_pad: _RoundPad
 var _bomb_pad: _RoundPad
 var _bomb_cyc_pad: _RoundPad
 var _shield_pad: _RoundPad
@@ -128,6 +131,8 @@ func _input(event: InputEvent) -> void:
 		var k := event as InputEventKey
 		if k.keycode == KEY_SPACE:
 			jump_pressed.emit()
+		elif k.keycode == KEY_Z:
+			crouch_pressed.emit()
 		elif k.keycode == KEY_F:
 			if _eject_pad.visible: eject_pressed.emit()
 			elif _chute_pad.visible: open_chute_pressed.emit()
@@ -284,6 +289,16 @@ func set_crosshair_bloom(b: float) -> void:
 		_crosshair.set_bloom(b)
 
 
+func set_target_reticle(zone: int, dist: float) -> void:
+	if _crosshair != null:
+		_crosshair.set_target_state(zone, dist)
+
+
+func set_reload_progress(frac: float) -> void:
+	if _crosshair != null:
+		_crosshair.set_reload_frac(frac)
+
+
 func apply_hud_layout() -> void:
 	GameState.ensure_loaded()
 	var vp: Viewport = get_viewport()
@@ -379,6 +394,10 @@ func update_hud(player: FighterActor, alive_cnt: int, phase_banner: String, p_ph
 		_bomb_cyc_pad.set_text("B ⇄\n(%d)" % player.get_total_bombs())
 		_shield_pad.set_text("GLOO\n[%d]" % player.shields)
 		_switch_pad.set_text("GUN\n⇄" if player.has_any_gun() else "MELEE\n⇄")
+		if _crouch_pad != null:
+			_crouch_pad.br_col = Color(1.0, 0.82, 0.24) if player.is_crouching else Color(0.55, 0.88, 0.96)
+			_crouch_pad.set_text("STAND" if player.is_crouching else "CROUCH")
+		set_reload_progress(clampf(1.0 - (player.reload_timer / 1.45), 0.0, 1.0) if player.reload_timer > 0.0 else 0.0)
 
 		_minimap.update_data(player.global_position, player.yaw, zone_c, zone_r, next_c, next_r, plane_pos, p_phase == FighterActor.Phase.PLANE, bots)
 
@@ -548,6 +567,7 @@ func _build_hud() -> void:
 	_fire_pad = _RoundPad.new("FIRE", Color(0.88, 0.16, 0.14, 0.94), Color(1.0, 0.76, 0.28), 20, Callable())
 	_scope_pad = _RoundPad.new("SCOPE", Color(0.14, 0.42, 0.78, 0.90), Color(0.55, 0.86, 1.0), 12, func() -> void: scope_toggled.emit())
 	_jump_pad = _RoundPad.new("JUMP", Color(0.18, 0.24, 0.34, 0.90), Color(0.75, 0.85, 1.0), 12, func() -> void: jump_pressed.emit())
+	_crouch_pad = _RoundPad.new("CROUCH", Color(0.16, 0.28, 0.36, 0.90), Color(0.55, 0.88, 0.96), 11, func() -> void: crouch_pressed.emit())
 	_bomb_pad = _RoundPad.new("FRAG\n[2]", Color(0.88, 0.42, 0.10, 0.92), Color(1.0, 0.84, 0.42), 11, func() -> void: bomb_pressed.emit())
 	_bomb_cyc_pad = _RoundPad.new("B ⇄", Color(0.24, 0.20, 0.14, 0.92), Color(1.0, 0.76, 0.28), 10, func() -> void: bomb_cycle_pressed.emit())
 	_bomb_cyc_pad.size = Vector2(46, 46)
@@ -556,15 +576,16 @@ func _build_hud() -> void:
 	_switch_pad = _RoundPad.new("GUN\n⇄", Color(0.24, 0.34, 0.52, 0.92), Color(0.65, 0.85, 1.0), 12, func() -> void: switch_gun_pressed.emit())
 	_heal_pad = _RoundPad.new("HEAL", Color(0.16, 0.52, 0.26, 0.92), Color(0.55, 1.0, 0.70), 11, func() -> void: medkit_pressed.emit())
 
-	for p in [_fire_pad, _scope_pad, _jump_pad, _bomb_pad, _bomb_cyc_pad, _shield_pad, _reload_pad, _switch_pad, _heal_pad]:
+	for p in [_fire_pad, _scope_pad, _jump_pad, _crouch_pad, _bomb_pad, _bomb_cyc_pad, _shield_pad, _reload_pad, _switch_pad, _heal_pad]:
 		root.add_child(p)
 
-	_combat_pads.append_array([_fire_pad, _scope_pad, _jump_pad, _bomb_pad, _bomb_cyc_pad, _shield_pad, _reload_pad, _switch_pad, _heal_pad])
+	_combat_pads.append_array([_fire_pad, _scope_pad, _jump_pad, _crouch_pad, _bomb_pad, _bomb_cyc_pad, _shield_pad, _reload_pad, _switch_pad, _heal_pad])
 	_layout_widgets = {
 		"joy": _joy_panel,
 		"fire": _fire_pad,
 		"scope": _scope_pad,
 		"jump": _jump_pad,
+		"crouch": _crouch_pad,
 		"bomb": _bomb_pad,
 		"shield": _shield_pad,
 		"reload": _reload_pad,
@@ -718,12 +739,19 @@ class _ScopeOverlay extends Control:
 	func _draw() -> void:
 		var c := size * 0.5
 		var rad: float = minf(size.x, size.y) * 0.42
-		draw_arc(c, rad, 0.0, TAU, 64, Color(0.05, 0.08, 0.12, 0.85), 26.0)
-		draw_arc(c, rad - 12.0, 0.0, TAU, 64, Color(0.32, 0.84, 1.0, 0.65), 2.0)
-		draw_line(Vector2(c.x - rad, c.y), Vector2(c.x - 16.0, c.y), Color(0.15, 0.25, 0.35, 0.70), 1.5)
-		draw_line(Vector2(c.x + 16.0, c.y), Vector2(c.x + rad, c.y), Color(0.15, 0.25, 0.35, 0.70), 1.5)
-		draw_line(Vector2(c.x, c.y - rad), Vector2(c.x, c.y - 16.0), Color(0.15, 0.25, 0.35, 0.70), 1.5)
-		draw_line(Vector2(c.x, c.y + 16.0), Vector2(c.x, c.y + rad), Color(0.15, 0.25, 0.35, 0.70), 1.5)
+		draw_arc(c, rad, 0.0, TAU, 72, Color(0.04, 0.07, 0.11, 0.88), 28.0)
+		draw_arc(c, rad - 13.0, 0.0, TAU, 72, Color(0.32, 0.84, 1.0, 0.72), 2.0)
+		draw_line(Vector2(c.x - rad, c.y), Vector2(c.x - 16.0, c.y), Color(0.15, 0.25, 0.35, 0.72), 1.5)
+		draw_line(Vector2(c.x + 16.0, c.y), Vector2(c.x + rad, c.y), Color(0.15, 0.25, 0.35, 0.72), 1.5)
+		draw_line(Vector2(c.x, c.y - rad), Vector2(c.x, c.y - 16.0), Color(0.15, 0.25, 0.35, 0.72), 1.5)
+		draw_line(Vector2(c.x, c.y + 16.0), Vector2(c.x, c.y + rad), Color(0.15, 0.25, 0.35, 0.72), 1.5)
+		# Crisp tactical mil-dots along crosshair lines
+		for step in [34.0, 68.0, 102.0]:
+			if step < rad - 20.0:
+				draw_line(Vector2(c.x + step, c.y - 4.0), Vector2(c.x + step, c.y + 4.0), Color(0.32, 0.84, 1.0, 0.55), 1.2)
+				draw_line(Vector2(c.x - step, c.y - 4.0), Vector2(c.x - step, c.y + 4.0), Color(0.32, 0.84, 1.0, 0.55), 1.2)
+				draw_line(Vector2(c.x - 4.0, c.y + step), Vector2(c.x + 4.0, c.y + step), Color(0.32, 0.84, 1.0, 0.55), 1.2)
+				draw_line(Vector2(c.x - 4.0, c.y - step), Vector2(c.x + 4.0, c.y - step), Color(0.32, 0.84, 1.0, 0.55), 1.2)
 
 
 class _CrosshairView extends Control:
@@ -731,6 +759,9 @@ class _CrosshairView extends Control:
 	var hit_hs: bool = false
 	var bloom: float = 0.0
 	var scoped: bool = false
+	var target_zone: int = 0  # 0=none, 1=body, 2=head
+	var target_dist: float = 0.0
+	var reload_frac: float = 0.0
 
 	func _init() -> void:
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -749,6 +780,17 @@ class _CrosshairView extends Control:
 		scoped = s
 		queue_redraw()
 
+	func set_target_state(zone: int, dist: float) -> void:
+		if target_zone != zone or absf(target_dist - dist) > 0.8:
+			target_zone = zone
+			target_dist = dist
+			queue_redraw()
+
+	func set_reload_frac(f: float) -> void:
+		if absf(reload_frac - f) > 0.02 or (f == 0.0 and reload_frac > 0.0):
+			reload_frac = f
+			queue_redraw()
+
 	func _process(delta: float) -> void:
 		if hit_t > 0.0:
 			hit_t = maxf(0.0, hit_t - delta)
@@ -757,12 +799,28 @@ class _CrosshairView extends Control:
 	func _draw() -> void:
 		var gap: float = (3.5 if scoped else 5.5) + bloom
 		var tick: float = 8.5
-		var col := Color(1.0, 0.34, 0.28, 0.96) if scoped else Color(1.0, 1.0, 1.0, 0.94)
-		draw_circle(Vector2.ZERO, 2.4 if scoped else 1.7, Color(1.0, 0.18, 0.16, 0.96))
+		var col := Color(1.0, 1.0, 1.0, 0.94)
+		var dot_col := Color(1.0, 0.22, 0.18, 0.96)
+		if target_zone == 2:
+			col = Color(1.0, 0.18, 0.18, 0.98)
+			dot_col = Color(1.0, 0.10, 0.10, 1.0)
+		elif target_zone == 1:
+			col = Color(1.0, 0.72, 0.20, 0.98)
+			dot_col = Color(1.0, 0.52, 0.12, 1.0)
+		elif scoped:
+			col = Color(1.0, 0.34, 0.28, 0.96)
+		draw_circle(Vector2.ZERO, 2.5 if target_zone == 2 else (2.3 if scoped else 1.7), dot_col)
 		draw_rect(Rect2(-gap - tick, -1.0, tick, 2.0), col)
 		draw_rect(Rect2(gap, -1.0, tick, 2.0), col)
 		draw_rect(Rect2(-1.0, -gap - tick, 2.0, tick), col)
 		draw_rect(Rect2(-1.0, gap, 2.0, tick), col)
+		if scoped and target_zone > 0 and target_dist > 0.5:
+			var f: Font = ThemeDB.fallback_font
+			var dtxt: String = "%dm" % int(round(target_dist))
+			var tw: float = f.get_string_size(dtxt, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x
+			draw_string(f, Vector2(-tw * 0.5, 28.0), dtxt, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, col)
+		if reload_frac > 0.01:
+			draw_arc(Vector2.ZERO, 17.0, -PI * 0.5, -PI * 0.5 + reload_frac * TAU, 32, Color(1.0, 0.80, 0.22, 0.92), 2.8)
 		if hit_t > 0.0:
 			var a: float = clampf(hit_t * 4.5, 0.0, 1.0)
 			var h_col := Color(1.0, 0.14, 0.14, a) if hit_hs else Color(1.0, 0.88, 0.34, a)

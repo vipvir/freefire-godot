@@ -12,6 +12,7 @@ var drop_targets: Array[Vector3] = []
 
 var _zone_ring: MeshInstance3D = null
 var _zone_wall_mat: StandardMaterial3D = null
+var _river_mat: StandardMaterial3D = null
 var _cache: Dictionary = {}
 var _time: float = 0.0
 
@@ -30,6 +31,9 @@ func _ready() -> void:
 
 func _process(delta: float) -> void:
 	_time += delta
+	if _river_mat != null:
+		_river_mat.uv1_offset.x = fmod(_time * 0.035, 1.0)
+		_river_mat.uv1_offset.y = sin(_time * 0.4) * 0.04
 	for item in loot_items:
 		if not bool(item.get("active", false)):
 			continue
@@ -76,12 +80,13 @@ func spawn_cargo_plane() -> Node3D:
 
 func _build_sky_and_lighting() -> void:
 	var sky_mat := ProceduralSkyMaterial.new()
-	sky_mat.sky_top_color = Color(0.14, 0.34, 0.62)
-	sky_mat.sky_horizon_color = Color(0.84, 0.56, 0.36)
-	sky_mat.sky_curve = 0.14
-	sky_mat.ground_bottom_color = Color(0.12, 0.16, 0.14)
-	sky_mat.ground_horizon_color = Color(0.55, 0.44, 0.34)
-	sky_mat.sun_angle_max = 18.0
+	sky_mat.sky_top_color = Color(0.11, 0.30, 0.58)
+	sky_mat.sky_horizon_color = Color(0.86, 0.56, 0.34)
+	sky_mat.sky_curve = 0.12
+	sky_mat.ground_bottom_color = Color(0.10, 0.14, 0.12)
+	sky_mat.ground_horizon_color = Color(0.56, 0.44, 0.32)
+	sky_mat.sun_angle_max = 16.0
+	sky_mat.sun_curve = 0.08
 
 	var sky := Sky.new()
 	sky.sky_material = sky_mat
@@ -90,36 +95,56 @@ func _build_sky_and_lighting() -> void:
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	env.ambient_light_sky_contribution = 0.60
-	env.ambient_light_energy = 0.85
+	env.ambient_light_sky_contribution = 0.64
+	env.ambient_light_energy = 0.88
+	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
-	env.tonemap_exposure = 1.05
+	env.tonemap_exposure = 1.08
+	env.glow_enabled = true
+	env.glow_intensity = 0.32
+	env.glow_bloom = 0.08
+	env.glow_hdr_threshold = 0.94
 	env.fog_enabled = true
-	env.fog_light_color = Color(0.72, 0.62, 0.52)
-	env.fog_density = 0.0022
+	env.fog_light_color = Color(0.76, 0.63, 0.50)
+	env.fog_density = 0.0018
 
 	var we := WorldEnvironment.new()
 	we.environment = env
 	add_child(we)
 
+	# Lightweight Sky ReflectionProbe for crisp metallic gun & water highlights
+	var probe := ReflectionProbe.new()
+	probe.size = Vector3(320.0, 80.0, 360.0)
+	probe.position = Vector3(0.0, 20.0, -40.0)
+	probe.update_mode = ReflectionProbe.UPDATE_ONCE
+	probe.intensity = 0.65
+	add_child(probe)
+
 	var sun := DirectionalLight3D.new()
-	sun.light_color = Color(1.0, 0.92, 0.80)
-	sun.light_energy = 1.65
+	sun.light_color = Color(1.0, 0.91, 0.78)
+	sun.light_energy = 1.82
 	sun.shadow_enabled = true
-	sun.directional_shadow_max_distance = 52.0
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+	sun.directional_shadow_split_1 = 0.28
+	sun.directional_shadow_max_distance = 68.0
 	sun.directional_shadow_blend_splits = false
-	sun.shadow_bias = 0.04
-	sun.shadow_normal_bias = 1.6
-	sun.rotation_degrees = Vector3(-42.0, 32.0, 0.0)
+	sun.shadow_bias = 0.035
+	sun.shadow_normal_bias = 1.4
+	sun.shadow_blur = 1.6
+	sun.rotation_degrees = Vector3(-40.0, 34.0, 0.0)
 	add_child(sun)
 
 
 func _build_warmup_island() -> void:
 	# 10-second Pre-Match Island where 50 players run, jump, shoot, and interact!
+	var tarmac := _make_pbr_tex_pair("tarmac", 256)
 	var deck_mat := StandardMaterial3D.new()
-	deck_mat.albedo_texture = _make_tarmac_tex()
-	deck_mat.roughness = 0.85
-	deck_mat.uv1_scale = Vector3(12.0, 12.0, 1.0)
+	deck_mat.albedo_texture = tarmac["albedo"]
+	deck_mat.normal_enabled = true
+	deck_mat.normal_texture = tarmac["normal"]
+	deck_mat.normal_scale = 0.55
+	deck_mat.roughness = 0.82
+	deck_mat.uv1_scale = Vector3(14.0, 14.0, 1.0)
 	deck_mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 
 	_make_static_box(WARMUP_CENTER + Vector3(0.0, -0.5, 0.0), Vector3(WARMUP_HALF * 2.0 + 8.0, 1.0, WARMUP_HALF * 2.0 + 8.0), deck_mat)
@@ -146,29 +171,72 @@ func _build_warmup_island() -> void:
 
 
 func _build_keraniganj_terrain() -> void:
-	# Lush Bangladeshi soil/grass ground across 280m x 280m
+	# Lush Bangladeshi soil/grass ground across 280m x 280m with procedural PBR normal map
+	var g_pair := _make_pbr_tex_pair("ground", 256)
 	var ground_mat := StandardMaterial3D.new()
-	ground_mat.albedo_texture = _make_keraniganj_ground_tex()
-	ground_mat.roughness = 0.92
-	ground_mat.uv1_scale = Vector3(26.0, 26.0, 1.0)
+	ground_mat.albedo_texture = g_pair["albedo"]
+	ground_mat.normal_enabled = true
+	ground_mat.normal_texture = g_pair["normal"]
+	ground_mat.normal_scale = 0.68
+	ground_mat.roughness = 0.90
+	ground_mat.uv1_scale = Vector3(32.0, 32.0, 1.0)
 	ground_mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 	_make_static_box(Vector3(0.0, -0.5, 0.0), Vector3(MAP_HALF * 2.0 + 16.0, 1.0, MAP_HALF * 2.0 + 16.0), ground_mat)
 
 	# Paved Asphalt & Brick Keraniganj Crossroads (Town West <-> Village East + North <-> River South)
-	var road_mat := _mat(Color(0.18, 0.19, 0.21), 0.86, 0.05)
-	var stripe_mat := _mat(Color(0.88, 0.72, 0.24), 0.70, 0.0)
+	var asp_pair := _make_pbr_tex_pair("tarmac", 256)
+	var road_mat := StandardMaterial3D.new()
+	road_mat.albedo_texture = asp_pair["albedo"]
+	road_mat.albedo_color = Color(0.68, 0.70, 0.74)
+	road_mat.normal_enabled = true
+	road_mat.normal_texture = asp_pair["normal"]
+	road_mat.normal_scale = 0.45
+	road_mat.roughness = 0.76
+	road_mat.uv1_scale = Vector3(4.0, 48.0, 1.0)
+	road_mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+
+	var road_h_mat := road_mat.duplicate() as StandardMaterial3D
+	road_h_mat.uv1_scale = Vector3(48.0, 4.0, 1.0)
+
+	var curb_mat := _mat(Color(0.56, 0.54, 0.50), 0.86, 0.0)
+	var stripe_mat := _mat(Color(0.92, 0.76, 0.24), 0.65, 0.0)
+	var edge_line_mat := _mat(Color(0.92, 0.92, 0.90), 0.72, 0.0)
+
 	_make_visual_box(Vector3(0.0, 0.015, 0.0), Vector3(12.0, 0.03, MAP_HALF * 1.85), road_mat)
-	_make_visual_box(Vector3(0.0, 0.018, 0.0), Vector3(MAP_HALF * 1.85, 0.03, 12.0), road_mat)
+	_make_visual_box(Vector3(0.0, 0.018, 0.0), Vector3(MAP_HALF * 1.85, 0.03, 12.0), road_h_mat)
+	# Crisp roadside concrete curbs
+	for sx in [-6.35, 6.35]:
+		_make_visual_box(Vector3(sx, 0.04, 0.0), Vector3(0.65, 0.08, MAP_HALF * 1.85), curb_mat)
+		_make_visual_box(Vector3(0.0, 0.04, sx), Vector3(MAP_HALF * 1.85, 0.08, 0.65), curb_mat)
+		_make_visual_box(Vector3(sx * 0.86, 0.034, 0.0), Vector3(0.16, 0.015, MAP_HALF * 1.82), edge_line_mat)
+		_make_visual_box(Vector3(0.0, 0.034, sx * 0.86), Vector3(MAP_HALF * 1.82, 0.015, 0.16), edge_line_mat)
 	for k in range(-12, 13):
 		if abs(k) > 1:
-			_make_visual_box(Vector3(0.0, 0.035, float(k) * 10.0), Vector3(0.35, 0.02, 4.0), stripe_mat)
-			_make_visual_box(Vector3(float(k) * 10.0, 0.035, 0.0), Vector3(4.0, 0.02, 0.35), stripe_mat)
+			_make_visual_box(Vector3(0.0, 0.035, float(k) * 10.0), Vector3(0.32, 0.02, 4.2), stripe_mat)
+			_make_visual_box(Vector3(float(k) * 10.0, 0.035, 0.0), Vector3(4.2, 0.02, 0.32), stripe_mat)
 
-	# Buriganga River Sandbank & Water Strip on South Edge (z > 116)
-	var sand_mat := _mat(Color(0.68, 0.58, 0.42), 0.92, 0.0)
-	var river_mat := _mat(Color(0.10, 0.34, 0.48), 0.16, 0.35)
+	# Buriganga River Sandbank & Shimmering Animated Water Strip on South Edge (z > 116)
+	var sand_pair := _make_pbr_tex_pair("ground", 256)
+	var sand_mat := StandardMaterial3D.new()
+	sand_mat.albedo_texture = sand_pair["albedo"]
+	sand_mat.albedo_color = Color(0.95, 0.82, 0.56)
+	sand_mat.normal_enabled = true
+	sand_mat.normal_texture = sand_pair["normal"]
+	sand_mat.normal_scale = 0.50
+	sand_mat.roughness = 0.90
+	sand_mat.uv1_scale = Vector3(24.0, 4.0, 1.0)
 	_make_visual_box(Vector3(0.0, 0.012, 118.0), Vector3(MAP_HALF * 2.0, 0.04, 14.0), sand_mat)
-	_make_visual_box(Vector3(0.0, -0.05, 134.0), Vector3(MAP_HALF * 2.2, 0.1, 22.0), river_mat)
+
+	_river_mat = StandardMaterial3D.new()
+	_river_mat.albedo_color = Color(0.08, 0.34, 0.48)
+	_river_mat.roughness = 0.09
+	_river_mat.metallic = 0.45
+	_river_mat.normal_enabled = true
+	_river_mat.normal_texture = _make_water_normal_tex(256)
+	_river_mat.normal_scale = 0.42
+	_river_mat.uv1_scale = Vector3(22.0, 6.0, 1.0)
+	_river_mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	_make_visual_box(Vector3(0.0, -0.05, 134.0), Vector3(MAP_HALF * 2.2, 0.1, 22.0), _river_mat)
 
 	# Invisible boundary guard walls around 280m x 280m Keraniganj perimeter
 	var b_h := 6.0
@@ -562,6 +630,7 @@ func _load_world_glb(path: String, target_max_dim: float, keep_anims: bool) -> N
 	var root := node as Node3D
 	if not keep_anims:
 		HumanoidPoser.stop_all_animations(root)
+	_enhance_world_materials(root)
 	var res: Dictionary = HumanoidPoser.compute_aabb(root, Transform3D.IDENTITY)
 	if bool(res.get("ok", false)):
 		var box: AABB = res["box"] as AABB
@@ -632,40 +701,94 @@ func _make_invisible_wall(pos: Vector3, sz: Vector3) -> void:
 	add_child(sb)
 
 
-func _make_tarmac_tex() -> ImageTexture:
-	var w := 128
-	var h := 128
-	var d := PackedByteArray()
-	d.resize(w * h * 4)
-	for y in h:
-		for x in w:
-			var n: float = float(((x * 374761393 + y * 668265263) & 0xFF)) / 255.0
-			var seam: int = -18 if (x < 3 or y < 3) else 0
-			var c: int = clampi(int(64 + n * 24) + seam, 24, 120)
-			var i: int = (y * w + x) * 4
-			d[i] = c; d[i + 1] = c + 2; d[i + 2] = c + 6; d[i + 3] = 255
-	var img := Image.create_from_data(w, h, false, Image.FORMAT_RGBA8, d)
-	img.generate_mipmaps()
-	return ImageTexture.create_from_image(img)
+func _enhance_world_materials(node: Node) -> void:
+	if node is MeshInstance3D:
+		var mi := node as MeshInstance3D
+		if mi.mesh != null:
+			for si in mi.mesh.get_surface_count():
+				var m: Material = mi.get_active_material(si)
+				if m == null:
+					m = mi.mesh.surface_get_material(si)
+				if m is BaseMaterial3D:
+					var dup := m.duplicate() as BaseMaterial3D
+					dup.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+					mi.set_surface_override_material(si, dup)
+	for child in node.get_children():
+		_enhance_world_materials(child)
 
 
-func _make_keraniganj_ground_tex() -> ImageTexture:
-	var w := 128
-	var h := 128
+func _make_pbr_tex_pair(kind: String, sz: int = 256) -> Dictionary:
+	var hmap := PackedFloat32Array()
+	hmap.resize(sz * sz)
 	var d := PackedByteArray()
-	d.resize(w * h * 4)
-	for y in h:
-		for x in w:
-			var n: float = float((((x * 73856093) ^ (y * 19349663)) & 0xFF)) / 255.0
-			var patch: float = 0.5 + 0.5 * sin(float(x) * 0.14) * cos(float(y) * 0.14)
-			var i: int = (y * w + x) * 4
-			d[i] = clampi(int(64 + patch * 36 + n * 16), 30, 140)
-			d[i + 1] = clampi(int(108 + (1.0 - patch) * 28 + n * 18), 60, 175)
-			d[i + 2] = clampi(int(48 + patch * 14 + n * 10), 25, 95)
-			d[i + 3] = 255
-	var img := Image.create_from_data(w, h, false, Image.FORMAT_RGBA8, d)
-	img.generate_mipmaps()
-	return ImageTexture.create_from_image(img)
+	d.resize(sz * sz * 4)
+	for y in sz:
+		for x in sz:
+			var n: float = float((((x * 73856093) ^ (y * 19349663) ^ (x * y * 83492791)) & 0xFF)) / 255.0
+			var n2: float = float((((x >> 2) * 374761393 + (y >> 2) * 668265263) & 0xFF)) / 255.0
+			var hv: float
+			var i: int = (y * sz + x) * 4
+			if kind == "tarmac":
+				var seam: float = -0.35 if (x < 4 or y < 4) else 0.0
+				hv = n * 0.5 + n2 * 0.5 + seam
+				var c: int = clampi(int(58 + n * 20 + n2 * 12) + (-18 if (x < 4 or y < 4) else 0), 22, 128)
+				d[i] = c; d[i + 1] = c + 3; d[i + 2] = c + 7; d[i + 3] = 255
+			else:
+				var patch: float = 0.5 + 0.5 * sin(float(x) * 0.075) * cos(float(y) * 0.075)
+				var micro: float = 0.5 + 0.5 * sin(float(x + y) * 0.22)
+				hv = patch * 0.45 + n * 0.35 + micro * 0.20
+				d[i] = clampi(int(62 + patch * 34 + n * 18), 32, 145)
+				d[i + 1] = clampi(int(108 + (1.0 - patch) * 28 + n * 20), 62, 178)
+				d[i + 2] = clampi(int(44 + patch * 14 + n * 10), 24, 96)
+				d[i + 3] = 255
+			hmap[y * sz + x] = hv
+
+	var alb_img := Image.create_from_data(sz, sz, false, Image.FORMAT_RGBA8, d)
+	alb_img.generate_mipmaps()
+
+	var nd := PackedByteArray()
+	nd.resize(sz * sz * 4)
+	var strength: float = 2.4
+	for y in sz:
+		var ym: int = (y - 1 + sz) % sz
+		var yp: int = (y + 1) % sz
+		for x in sz:
+			var xm: int = (x - 1 + sz) % sz
+			var xp: int = (x + 1) % sz
+			var dx: float = (hmap[y * sz + xp] - hmap[y * sz + xm]) * strength
+			var dy: float = (hmap[yp * sz + x] - hmap[ym * sz + x]) * strength
+			var nv := Vector3(-dx, -dy, 1.0).normalized()
+			var i: int = (y * sz + x) * 4
+			nd[i] = clampi(int((nv.x * 0.5 + 0.5) * 255.0), 0, 255)
+			nd[i + 1] = clampi(int((nv.y * 0.5 + 0.5) * 255.0), 0, 255)
+			nd[i + 2] = clampi(int((nv.z * 0.5 + 0.5) * 255.0), 0, 255)
+			nd[i + 3] = 255
+	var norm_img := Image.create_from_data(sz, sz, false, Image.FORMAT_RGBA8, nd)
+	norm_img.generate_mipmaps()
+	return {
+		"albedo": ImageTexture.create_from_image(alb_img),
+		"normal": ImageTexture.create_from_image(norm_img),
+	}
+
+
+func _make_water_normal_tex(sz: int = 256) -> ImageTexture:
+	var nd := PackedByteArray()
+	nd.resize(sz * sz * 4)
+	for y in sz:
+		for x in sz:
+			var fx: float = float(x) / float(sz) * TAU
+			var fy: float = float(y) / float(sz) * TAU
+			var dx: float = cos(fx * 4.0 + sin(fy * 3.0)) * 0.35 + cos(fx * 9.0 - fy * 5.0) * 0.18
+			var dy: float = sin(fy * 5.0 + cos(fx * 2.0)) * 0.35 + sin(fx * 7.0 + fy * 8.0) * 0.18
+			var nv := Vector3(-dx, -dy, 1.0).normalized()
+			var i: int = (y * sz + x) * 4
+			nd[i] = clampi(int((nv.x * 0.5 + 0.5) * 255.0), 0, 255)
+			nd[i + 1] = clampi(int((nv.y * 0.5 + 0.5) * 255.0), 0, 255)
+			nd[i + 2] = clampi(int((nv.z * 0.5 + 0.5) * 255.0), 0, 255)
+			nd[i + 3] = 255
+	var norm_img := Image.create_from_data(sz, sz, false, Image.FORMAT_RGBA8, nd)
+	norm_img.generate_mipmaps()
+	return ImageTexture.create_from_image(norm_img)
 
 
 func _mat(col: Color, rough: float, metal: float) -> StandardMaterial3D:

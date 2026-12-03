@@ -18,6 +18,8 @@ const CHAR_PATHS := {
 }
 
 static var _scene_cache: Dictionary = {}
+static var _shadow_mat: StandardMaterial3D = null
+static var _shadow_mesh: QuadMesh = null
 
 var actor_id: int = 0
 var actor_name: String = "BOT"
@@ -62,6 +64,9 @@ var aim_ray_origin: Vector3 = Vector3.ZERO
 var aim_ray_dir: Vector3 = Vector3.FORWARD
 var has_aim_target: bool = false
 var is_scoped: bool = false
+var is_crouching: bool = false
+var crouch_blend: float = 0.0
+var dead_anim_t: float = 0.0
 var spawn_protect_t: float = 0.0
 
 var anim_time: float = 0.0
@@ -86,6 +91,9 @@ var _gun_socket: Node3D = null
 var _gun_node: Node3D = null
 var _parachute_node: Node3D = null
 var _name_label: Label3D = null
+var _col_cs: CollisionShape3D = null
+var _cap_shape: CapsuleShape3D = null
+var _shadow_disc: MeshInstance3D = null
 
 
 func setup(p_id: int, p_name: String, p_is_player: bool, p_char_id: String, p_weapon: String, p_katana: String = "katana_0", p_bomb: String = "bomb_frag") -> void:
@@ -114,13 +122,26 @@ func setup(p_id: int, p_name: String, p_is_player: bool, p_char_id: String, p_we
 	anim_time = float(p_id) * 0.37
 
 	# Capsule collider for character controller
-	var cs := CollisionShape3D.new()
-	var cap := CapsuleShape3D.new()
-	cap.radius = 0.36
-	cap.height = 1.72
-	cs.shape = cap
-	cs.position = Vector3(0.0, 0.86, 0.0)
-	add_child(cs)
+	_col_cs = CollisionShape3D.new()
+	_cap_shape = CapsuleShape3D.new()
+	_cap_shape.radius = 0.36
+	_cap_shape.height = 1.72
+	_col_cs.shape = _cap_shape
+	_col_cs.position = Vector3(0.0, 0.86, 0.0)
+	add_child(_col_cs)
+
+	# Soft Grounded Contact Shadow Disc under feet (anchors fighters smoothly at all distances)
+	if _shadow_mat == null:
+		_shadow_mat = _build_contact_shadow_mat()
+	if _shadow_mesh == null:
+		_shadow_mesh = QuadMesh.new()
+		_shadow_mesh.size = Vector2(1.05, 1.05)
+	_shadow_disc = MeshInstance3D.new()
+	_shadow_disc.mesh = _shadow_mesh
+	_shadow_disc.material_override = _shadow_mat
+	_shadow_disc.rotation.x = -PI * 0.5
+	_shadow_disc.position = Vector3(0.0, 0.025, 0.0)
+	add_child(_shadow_disc)
 
 	_pivot = Node3D.new()
 	_pivot.name = "CharacterPivot"
@@ -145,6 +166,29 @@ func setup(p_id: int, p_name: String, p_is_player: bool, p_char_id: String, p_we
 		_name_label.no_depth_test = false
 		_name_label.visibility_range_end = 36.0
 		add_child(_name_label)
+
+
+func _build_contact_shadow_mat() -> StandardMaterial3D:
+	var sz := 64
+	var d := PackedByteArray()
+	d.resize(sz * sz * 4)
+	for y in sz:
+		for x in sz:
+			var dx: float = (float(x) + 0.5) / float(sz) * 2.0 - 1.0
+			var dy: float = (float(y) + 0.5) / float(sz) * 2.0 - 1.0
+			var r2: float = dx * dx + dy * dy
+			var alpha: float = clampf((1.0 - r2) * (1.0 - r2), 0.0, 1.0) * 0.44
+			var idx: int = (y * sz + x) * 4
+			d[idx] = 10; d[idx + 1] = 12; d[idx + 2] = 16
+			d[idx + 3] = clampi(int(alpha * 255.0), 0, 255)
+	var img := Image.create_from_data(sz, sz, false, Image.FORMAT_RGBA8, d)
+	var tex := ImageTexture.create_from_image(img)
+	var m := StandardMaterial3D.new()
+	m.albedo_texture = tex
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.no_depth_test = false
+	return m
 
 
 func _load_character_visual(c_id: String) -> void:
@@ -304,6 +348,8 @@ func start_reload() -> void:
 	if bool(st.get("melee", false)) or ammo_in_mag >= mag_sz or reserve_ammo <= 0 or reload_timer > 0.0:
 		return
 	reload_timer = 1.45
+	if is_player:
+		GameState.play_sfx(self, "reload")
 
 
 func get_total_bombs() -> int:
@@ -367,16 +413,42 @@ func use_medkit() -> bool:
 
 func set_phase(new_phase: Phase) -> void:
 	phase = new_phase
-	visible = (new_phase != Phase.PLANE and new_phase != Phase.DEAD)
+	is_crouching = false
+	if new_phase == Phase.DEAD:
+		collision_layer = 0
+		dead_anim_t = 0.65
+		if _name_label != null:
+			_name_label.visible = false
+		if _shadow_disc != null:
+			_shadow_disc.visible = false
+		set_physics_process(false)
+		return
+	visible = (new_phase != Phase.PLANE)
 	collision_layer = 1 if visible else 0
+	if _shadow_disc != null:
+		_shadow_disc.visible = visible
+	if _pivot != null:
+		_pivot.rotation.x = 0.0
+		_pivot.position.y = 0.0
 	if new_phase == Phase.GROUND:
 		spawn_protect_t = 4.5 if is_player else 1.2
 		bot_pause_t = randf_range(1.0, 2.5) if not is_player else 0.0
 		bot_target = null
 	if _parachute_node != null:
 		_parachute_node.visible = (new_phase == Phase.PARACHUTE)
-	if new_phase == Phase.DEAD:
-		set_physics_process(false)
+
+
+func step_collapse(dt: float) -> void:
+	if phase != Phase.DEAD or dead_anim_t <= 0.0:
+		return
+	dead_anim_t = maxf(0.0, dead_anim_t - dt)
+	var frac: float = clampf(1.0 - (dead_anim_t / 0.65), 0.0, 1.0)
+	var fall: float = minf(1.0, frac * 1.9)
+	if _pivot != null:
+		_pivot.rotation.x = lerpf(0.0, -1.42, fall * fall)
+		_pivot.position.y = lerpf(0.0, 0.22, fall)
+	if dead_anim_t <= 0.0:
+		visible = false
 
 
 func step_fighter(delta: float, move_input: Vector2, want_jump: bool, want_fire: bool, space_state: PhysicsDirectSpaceState3D, all_actors: Array, cam_pos: Vector3, frame_idx: int) -> void:
@@ -421,6 +493,8 @@ func step_fighter(delta: float, move_input: Vector2, want_jump: bool, want_fire:
 		var v_fall: float = -16.5 if phase == Phase.SKYDIVE else -7.2
 		velocity = Vector3(steer.x * h_speed + fwd_dir.x * 2.8, v_fall, steer.z * h_speed + fwd_dir.z * 2.8)
 		move_and_slide()
+		if _shadow_disc != null:
+			_shadow_disc.visible = false
 		if phase == Phase.SKYDIVE and global_position.y <= 24.0:
 			set_phase(Phase.PARACHUTE)
 		elif is_on_floor() or global_position.y <= 0.15:
@@ -430,25 +504,48 @@ func step_fighter(delta: float, move_input: Vector2, want_jump: bool, want_fire:
 		_update_pose_lod(delta, cam_pos, frame_idx, 0.0, false)
 		return
 
-	# Normal Grounded Free Fire Physics Speed
+	# Normal Grounded Free Fire Physics Speed + Crouch + Strafe Banking
 	if not is_on_floor():
 		velocity.y -= 18.5 * delta
+		is_crouching = false
 	elif want_jump and stun_t <= 0.0:
-		velocity.y = 7.2
+		is_crouching = false
+		velocity.y = 7.3
+
+	crouch_blend = lerpf(crouch_blend, 1.0 if is_crouching else 0.0, minf(1.0, delta * 14.0))
+	if _cap_shape != null and _col_cs != null:
+		var h_col: float = lerpf(1.72, 1.18, crouch_blend)
+		_cap_shape.height = h_col
+		_col_cs.position.y = h_col * 0.5
 
 	var eff_in: Vector2 = Vector2.ZERO if stun_t > 0.0 else move_input
 	var fwd: Vector3 = Vector3(sin(yaw), 0.0, cos(yaw))
 	var right: Vector3 = Vector3(-cos(yaw), 0.0, sin(yaw))
 	var move_world: Vector3 = fwd * eff_in.y + right * eff_in.x
+	var in_mag: float = minf(1.0, eff_in.length())
 	if move_world.length_squared() > 1.0:
 		move_world = move_world.normalized()
-	var sprint_spd: float = 5.4 if is_player else 4.1
-	if char_id == "jorina" and is_player:
-		sprint_spd = 6.0
-	var acc: float = minf(1.0, delta * 15.0)
-	velocity.x = lerpf(velocity.x, move_world.x * sprint_spd, acc)
-	velocity.z = lerpf(velocity.z, move_world.z * sprint_spd, acc)
+	var base_spd: float = (6.3 if char_id == "jorina" else 5.8) if is_player else 4.1
+	if is_crouching:
+		base_spd *= 0.56
+	elif is_scoped and is_player:
+		base_spd *= 0.68
+	var target_spd: float = base_spd * (0.45 + 0.55 * in_mag) if in_mag > 0.02 else 0.0
+	var acc: float = minf(1.0, delta * (18.0 if in_mag > 0.05 else 14.0))
+	velocity.x = lerpf(velocity.x, move_world.x * target_spd, acc)
+	velocity.z = lerpf(velocity.z, move_world.z * target_spd, acc)
 	move_and_slide()
+
+	if _shadow_disc != null:
+		_shadow_disc.visible = true
+		var h_off: float = maxf(0.0, global_position.y)
+		var sc_s: float = clampf(1.0 - h_off * 0.14, 0.35, 1.0)
+		_shadow_disc.scale = Vector3.ONE * sc_s
+		_shadow_disc.position.y = maxf(0.025, 0.025 - h_off)
+
+	if _model_root != null:
+		var bank: float = clampf(-eff_in.x * 0.045, -0.05, 0.05) * (1.0 - crouch_blend * 0.5)
+		_model_root.rotation.z = lerpf(_model_root.rotation.z, bank, minf(1.0, delta * 10.0))
 
 	if want_fire and stun_t <= 0.0 and fire_cd <= 0.0 and reload_timer <= 0.0:
 		_perform_fire(space_state, all_actors)
@@ -482,14 +579,16 @@ func _update_pose_lod(_delta: float, cam_pos: Vector3, frame_idx: int, h_spd: fl
 		aim_pitch,
 		fire_pulse,
 		is_sky,
-		phase == Phase.PARACHUTE
+		phase == Phase.PARACHUTE,
+		crouch_blend,
+		reload_timer
 	)
 
 
 func _get_muzzle_tip(aim_dir: Vector3, st: Dictionary) -> Vector3:
 	var right := Vector3(-cos(yaw), 0.0, sin(yaw))
 	var gun_len: float = clampf(float(st.get("len", 0.45)), 0.30, 0.90)
-	return global_position + Vector3(0.0, 1.35, 0.0) + right * 0.22 + aim_dir * (gun_len * 0.85)
+	return global_position + Vector3(0.0, lerpf(1.35, 0.96, crouch_blend), 0.0) + right * 0.22 + aim_dir * (gun_len * 0.85)
 
 
 func _ray_sphere_dist(ro: Vector3, rd: Vector3, center: Vector3, radius: float) -> float:
@@ -526,13 +625,17 @@ func _trace_player_bullet(ray_o: Vector3, dir: Vector3, rng_len: float, muzzle: 
 				best_target = t_actor
 				hit_pt = hp_pos
 				var ly: float = hp_pos.y - t_actor.global_position.y
-				if ly >= 1.34:
+				var hs_y: float = lerpf(1.34, 0.94, t_actor.crouch_blend)
+				var leg_y: float = lerpf(0.76, 0.48, t_actor.crouch_blend)
+				if ly >= hs_y:
 					best_is_hs = true
-				elif ly < 0.76:
+				elif ly < leg_y:
 					best_zone_mult = 0.78
 		else:
 			best_t = ray_t
 			hit_pt = hp_pos
+			if col is StaticBody3D and (col as Node).has_meta("gloo_shield"):
+				return {"target": null, "hit_pt": hp_pos, "is_hs": false, "zone_mult": 1.0, "dist": ray_t, "gloo": col}
 
 	# 2. Precise Head-Sphere + Upper-Torso refinement so edges of head don't clip off capsule curve
 	var wall_limit: float = best_t if best_target == null else best_t + 0.35
@@ -542,7 +645,7 @@ func _trace_player_bullet(ray_o: Vector3, dir: Vector3, rng_len: float, muzzle: 
 		var fa := a as FighterActor
 		if (fa.phase != Phase.GROUND and fa.phase != Phase.WARMUP) or fa.spawn_protect_t > 0.0:
 			continue
-		var head_c: Vector3 = fa.global_position + Vector3(0.0, 1.50, 0.0)
+		var head_c: Vector3 = fa.global_position + Vector3(0.0, lerpf(1.50, 1.04, fa.crouch_blend), 0.0)
 		var th: float = _ray_sphere_dist(ray_o, dir, head_c, 0.25)
 		if th > 0.4 and th <= wall_limit:
 			var cand_pt: Vector3 = ray_o + dir * th
@@ -588,7 +691,15 @@ func _perform_fire(space_state: PhysicsDirectSpaceState3D, all_actors: Array) ->
 	fire_cd = float(st.get("cd", 0.14)) if is_player else maxf(float(st.get("cd", 0.14)) * 1.95, 0.24)
 	fire_pulse = 1.0
 	if is_player:
-		GameState.play_sfx(self, str(st.get("sfx", "gun")))
+		var cat: String = str(st.get("cat", ""))
+		var sfx_k: String = str(st.get("sfx", "gun"))
+		if sfx_k == "gun":
+			if cat == "SNIPER" and float(st.get("dmg", 0.0)) >= 65.0: sfx_k = "sniper"
+			elif cat == "SHOTGUN": sfx_k = "shotgun"
+			elif cat == "SMG": sfx_k = "smg"
+			elif cat == "PISTOL": sfx_k = "pistol"
+			else: sfx_k = "ar"
+		GameState.play_sfx(self, sfx_k)
 
 	var aim_dir: Vector3 = Vector3(sin(yaw) * cos(aim_pitch), sin(aim_pitch), cos(yaw) * cos(aim_pitch)).normalized()
 	if is_player and has_aim_target:
@@ -621,8 +732,11 @@ func _perform_fire(space_state: PhysicsDirectSpaceState3D, all_actors: Array) ->
 
 	var rng_len: float = float(st.get("rng", 60.0))
 	var spread: float = float(st.get("spread", 0.02))
-	if is_player and is_scoped:
-		spread *= 0.35
+	if is_player:
+		if is_scoped:
+			spread *= 0.30
+		if is_crouching:
+			spread *= 0.58
 	var bot_bias := Vector3.ZERO
 	if not is_player:
 		# Fair Battle Royale AI: realistic spray scatter + lag behind moving player
@@ -652,6 +766,9 @@ func _perform_fire(space_state: PhysicsDirectSpaceState3D, all_actors: Array) ->
 			is_hs = bool(res["is_hs"])
 			zone_mult = float(res["zone_mult"])
 			hit_dist = float(res["dist"])
+			var gloo_sb: Object = res.get("gloo")
+			if gloo_sb is Node:
+				(gloo_sb as Node).set_meta("dmg_pending", float((gloo_sb as Node).get_meta("dmg_pending", 0.0)) + base_dmg)
 		else:
 			var dir: Vector3 = (aim_dir + bot_bias + Vector3(sp_x, sp_y, sp_z)).normalized()
 			var end_pt: Vector3 = muzzle + dir * rng_len

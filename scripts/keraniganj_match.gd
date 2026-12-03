@@ -24,6 +24,10 @@ var _plane_active: bool = false
 var _is_scoped: bool = false
 var _frame_idx: int = 0
 var _want_jump_player: bool = false
+var _scope_snap_target: FighterActor = null
+var _scope_snap_t: float = 0.0
+var _cam_kick: float = 0.0
+var _recoil_recover: float = 0.0
 
 # 4-Stage Safe Zone State
 var _zone_stage: int = 0
@@ -153,9 +157,17 @@ func _connect_hud() -> void:
 		_hud.set_scoped_visual(_is_scoped)
 		if _is_scoped:
 			_auto_select_scope_enemy()
+		else:
+			_scope_snap_target = null
+			_scope_snap_t = 0.0
 	)
 	_hud.jump_pressed.connect(func() -> void:
 		_want_jump_player = true
+	)
+	_hud.crouch_pressed.connect(func() -> void:
+		if _player != null and (_player.phase == FighterActor.Phase.GROUND or _player.phase == FighterActor.Phase.WARMUP):
+			_player.is_crouching = not _player.is_crouching
+			GameState.play_sfx(self, "ui")
 	)
 	_hud.settings_applied_midmatch.connect(func() -> void:
 		GameState.apply_graphics_and_audio(get_viewport())
@@ -216,11 +228,44 @@ func _process(delta: float) -> void:
 			sens = float(GameState.settings.get("parachute_sens", 1.0))
 		elif _is_scoped:
 			sens = float(GameState.settings.get("scope_sens", 0.75))
-		_player.yaw -= l_delta.x * 0.0046 * sens
-		_player.aim_pitch = clampf(_player.aim_pitch - l_delta.y * 0.0042 * sens, -0.82, 0.78)
-		# Free Fire Soft Horizontal Assist ONLY when holding fire without actively swiping away (never fights vertical head drag!)
-		if _hud.is_firing_held and l_delta.length_squared() < 1.2:
+
+		# Smooth acceleration curve: 1:1 precision on micro head-drag, crisp acceleration on quick 180 flicks!
+		var d_mag: float = l_delta.length()
+		var accel: float = 1.0 + clampf((d_mag - 10.0) / 34.0, 0.0, 0.45) if d_mag > 10.0 else 1.0
+		_player.yaw -= l_delta.x * 0.0046 * sens * accel
+		_player.aim_pitch = clampf(_player.aim_pitch - l_delta.y * 0.0042 * sens * accel, -0.82, 0.78)
+
+		# Smooth 0.08s glide onto enemy chest right after Scope ON (cancels immediately on player swipe!)
+		if l_delta.length_squared() > 0.35:
+			_scope_snap_target = null
+			_scope_snap_t = 0.0
+		elif _scope_snap_target != null and _scope_snap_t > 0.0 and is_instance_valid(_scope_snap_target):
+			_scope_snap_t = maxf(0.0, _scope_snap_t - dt)
+			var t_chest: Vector3 = _scope_snap_target.global_position + Vector3(0.0, lerpf(1.05, 0.74, _scope_snap_target.crouch_blend), 0.0)
+			var yaw0: float = atan2(t_chest.x - _player.global_position.x, t_chest.z - _player.global_position.z)
+			var right0 := Vector3(-cos(yaw0), 0.0, sin(yaw0))
+			var cam_eye_y: float = lerpf(1.56, 1.06, _player.crouch_blend)
+			var cam_p: Vector3 = _player.global_position + Vector3(0.0, cam_eye_y, 0.0) + right0 * 0.50
+			var to_c: Vector3 = t_chest - cam_p
+			var tyaw: float = atan2(to_c.x, to_c.z)
+			var tpitch: float = clampf(atan2(to_c.y, maxf(0.5, Vector2(to_c.x, to_c.z).length())), -0.82, 0.78)
+			var blend: float = minf(1.0, dt * 26.0)
+			_player.yaw = lerp_angle(_player.yaw, tyaw, blend)
+			_player.aim_pitch = lerpf(_player.aim_pitch, tpitch, blend)
+			if _scope_snap_t <= 0.0:
+				_scope_snap_target = null
+
+		# Free Fire Soft Horizontal Assist ONLY when holding fire steady (never pulls down or blocks headshot swipe!)
+		if _hud.is_firing_held and l_delta.length_squared() < 0.85:
 			_apply_soft_aim_assist(dt)
+
+		# Gentle weapon recoil recovery when trigger released or pause between taps
+		if _recoil_recover > 0.0 and not _hud.is_firing_held:
+			var step_r: float = minf(_recoil_recover, dt * 0.14)
+			_player.aim_pitch = clampf(_player.aim_pitch - step_r, -0.82, 0.78)
+			_recoil_recover -= step_r
+		_cam_kick = maxf(0.0, _cam_kick - dt * 5.2)
+
 		if _player._pivot != null:
 			_player._pivot.rotation.y = _player.yaw
 		var bloom: float = clampf(_player.fire_pulse * 6.5 + Vector2(_player.velocity.x, _player.velocity.z).length() * 0.6, 0.0, 10.0)
@@ -244,13 +289,15 @@ func _has_los_to_point(from_pt: Vector3, to_pt: Vector3, target: FighterActor) -
 
 
 func _auto_select_scope_enemy() -> void:
+	_scope_snap_target = null
+	_scope_snap_t = 0.0
 	if _player == null or (_player.phase != FighterActor.Phase.GROUND and _player.phase != FighterActor.Phase.WARMUP):
 		return
 	var wp_rng: float = clampf(float(ArmoryDB.get_weapon(_player.weapon_id).get("rng", 65.0)), 24.0, 110.0)
 	var ap: float = _player.aim_pitch
 	var y: float = _player.yaw
 	var cam_fwd := Vector3(sin(y) * cos(ap), sin(ap), cos(y) * cos(ap)).normalized()
-	var eye_pt: Vector3 = _player.global_position + Vector3(0.0, 1.56, 0.0)
+	var eye_pt: Vector3 = _player.global_position + Vector3(0.0, lerpf(1.56, 1.06, _player.crouch_blend), 0.0)
 	var best_score: float = -1.0
 	var best_target: FighterActor = null
 	for a in _actors:
@@ -258,7 +305,7 @@ func _auto_select_scope_enemy() -> void:
 			continue
 		if a.spawn_protect_t > 0.0:
 			continue
-		var chest_pos: Vector3 = a.global_position + Vector3(0.0, 1.05, 0.0)
+		var chest_pos: Vector3 = a.global_position + Vector3(0.0, lerpf(1.05, 0.74, a.crouch_blend), 0.0)
 		var d: float = eye_pt.distance_to(chest_pos)
 		if d < 1.5 or d > wp_rng:
 			continue
@@ -274,15 +321,9 @@ func _auto_select_scope_enemy() -> void:
 			best_target = a
 	if best_target == null:
 		return
-	# Strictly lock onto enemy CHEST/BODY center (1.05m) so initial auto-scope lands body shots, leaving full freedom to swipe up for headshot!
-	var target_chest: Vector3 = best_target.global_position + Vector3(0.0, 1.05, 0.0)
-	var yaw0: float = atan2(target_chest.x - _player.global_position.x, target_chest.z - _player.global_position.z)
-	var right0 := Vector3(-cos(yaw0), 0.0, sin(yaw0))
-	var cam_pivot: Vector3 = _player.global_position + Vector3(0.0, 1.56, 0.0) + right0 * 0.50
-	var to_c: Vector3 = target_chest - cam_pivot
-	_player.yaw = atan2(to_c.x, to_c.z)
-	var horiz: float = Vector2(to_c.x, to_c.z).length()
-	_player.aim_pitch = clampf(atan2(to_c.y, maxf(0.5, horiz)), -0.82, 0.78)
+	# Strictly select enemy CHEST/BODY center (never head on auto-scope!) over smooth 0.08s glide
+	_scope_snap_target = best_target
+	_scope_snap_t = 0.085
 
 
 func _apply_soft_aim_assist(dt: float) -> void:
@@ -322,6 +363,35 @@ func _update_player_crosshair_ray() -> void:
 	_player.aim_ray_dir = cam_fwd
 	_player.aim_world_target = hit["position"] as Vector3 if not hit.is_empty() else far_pt
 	_player.has_aim_target = true
+
+	# Live Target Reticle Color + Scoped Rangefinder readout (blocked cleanly by walls)
+	var t_zone: int = 0
+	var t_dist: float = 0.0
+	var max_wall_d: float = 110.0
+	if not hit.is_empty():
+		var hp_hit: Vector3 = hit["position"] as Vector3
+		var col: Object = hit.get("collider")
+		if col is FighterActor:
+			var fa := col as FighterActor
+			if (fa.phase == FighterActor.Phase.GROUND or fa.phase == FighterActor.Phase.WARMUP) and fa.spawn_protect_t <= 0.0:
+				var hp_y: float = hp_hit.y - fa.global_position.y
+				var hs_cut: float = lerpf(1.34, 0.94, fa.crouch_blend)
+				t_zone = 2 if hp_y >= hs_cut else 1
+				t_dist = _player.global_position.distance_to(fa.global_position)
+				max_wall_d = ray_o.distance_to(hp_hit) + 0.35
+		else:
+			max_wall_d = ray_o.distance_to(hp_hit) + 0.10
+	if t_zone != 2:
+		for a in _actors:
+			if a == _player or (a.phase != FighterActor.Phase.GROUND and a.phase != FighterActor.Phase.WARMUP) or a.spawn_protect_t > 0.0:
+				continue
+			var hc: Vector3 = a.global_position + Vector3(0.0, lerpf(1.50, 1.04, a.crouch_blend), 0.0)
+			var th: float = _player._ray_sphere_dist(ray_o, cam_fwd, hc, 0.25)
+			if th > 0.4 and th < max_wall_d:
+				t_zone = 2
+				t_dist = _player.global_position.distance_to(a.global_position)
+				break
+	_hud.set_target_reticle(t_zone, t_dist)
 
 
 func _physics_process(delta: float) -> void:
@@ -374,10 +444,13 @@ func _physics_process(delta: float) -> void:
 		if b.phase == FighterActor.Phase.GROUND and b.bot_target == _player:
 			pl_attackers[0] = int(pl_attackers[0]) + 1
 
-	# Step 49 Bots (Humanized BR AI with reaction time, LOS, burst pause & slow turn rate)
+	# Step 49 Bots (Humanized BR AI with reaction time, LOS, burst pause, slow turn rate & knockdown collapse)
 	for b_i in _bots.size():
 		var bot: FighterActor = _bots[b_i]
-		if bot.phase == FighterActor.Phase.DEAD or bot.phase == FighterActor.Phase.PLANE:
+		if bot.phase == FighterActor.Phase.DEAD:
+			bot.step_collapse(delta)
+			continue
+		if bot.phase == FighterActor.Phase.PLANE:
 			continue
 		var ai_in: Dictionary = _compute_bot_ai(bot, delta, (b_i + _frame_idx) % 6 == 0, space_state, pl_attackers)
 		bot.step_fighter(delta, ai_in["move"] as Vector2, bool(ai_in["jump"]), bool(ai_in["fire"]), space_state, _actors, _camera.global_position, _frame_idx)
@@ -649,15 +722,17 @@ func _update_camera(delta: float) -> void:
 		_camera.look_at(_player.global_position + Vector3(0.0, 1.2, 0.0), Vector3.UP)
 		return
 
-	# Over-right-shoulder Free Fire TPS Camera with wall collision clip protection + spherical aim orbit
+	# Over-right-shoulder Free Fire TPS Camera with crouch eye drop, kick spring, wall collision & spherical aim orbit
 	var y: float = _player.yaw
 	var ap: float = _player.aim_pitch
 	var aim_fwd := Vector3(sin(y) * cos(ap), sin(ap), cos(y) * cos(ap)).normalized()
 	var right := Vector3(-cos(y), 0.0, sin(y))
-	var dist_back: float = 1.95 if _is_scoped else 3.55
-	var shoulder_r: float = 0.50 if _is_scoped else 0.62
-	var cam_pivot: Vector3 = _player.global_position + Vector3(0.0, 1.56, 0.0) + right * shoulder_r
-	var raw_cam: Vector3 = cam_pivot - aim_fwd * dist_back + Vector3(0.0, 0.14, 0.0)
+	var dist_back: float = 1.90 if _is_scoped else 3.55
+	var shoulder_r: float = 0.48 if _is_scoped else 0.62
+	var eye_h: float = lerpf(1.56, 1.06, _player.crouch_blend)
+	var cam_pivot: Vector3 = _player.global_position + Vector3(0.0, eye_h, 0.0) + right * shoulder_r
+	var shake_off := Vector3(0.0, _cam_kick * 0.06, 0.0) - aim_fwd * (_cam_kick * 0.14)
+	var raw_cam: Vector3 = cam_pivot - aim_fwd * dist_back + Vector3(0.0, 0.14, 0.0) + shake_off
 	raw_cam.y = maxf(0.35, raw_cam.y)
 
 	var space_st: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state
@@ -707,6 +782,8 @@ func _on_melee_swung(attacker: FighterActor, origin: Vector3, dir: Vector3, w_id
 		_spawn_blood_effect(origin + dir * 1.45, -dir, false)
 	if attacker == _player and did_hit:
 		_hud.flash_hit_marker(false)
+		GameState.play_sfx(self, "hit_body")
+		_cam_kick = minf(0.45, _cam_kick + 0.14)
 		_spawn_dmg_popup(origin + dir * 1.65 + Vector3(0.0, 0.35, 0.0), dmg_dealt, false)
 	# Pure melee arc/whack visual — NO bullets!
 	var arc := MeshInstance3D.new()
@@ -747,9 +824,21 @@ func _on_shot_fired(shooter: FighterActor, muzzle_pos: Vector3, hit_pos: Vector3
 	var dir: Vector3 = seg / maxf(0.01, len_s)
 	if did_hit:
 		_spawn_blood_effect(hit_pos, -dir, is_hs)
-	if shooter == _player and did_hit:
-		_hud.flash_hit_marker(is_hs)
-		_spawn_dmg_popup(hit_pos + Vector3(0.0, 0.28, 0.0), dmg_dealt, is_hs)
+	if shooter == _player:
+		if show_flash:
+			var kick_amt: float = 0.012 if not _is_scoped else 0.008
+			var st: Dictionary = ArmoryDB.get_weapon(_player.weapon_id)
+			if str(st.get("cat", "")) in ["SNIPER", "SHOTGUN"]:
+				kick_amt *= 1.8
+				_cam_kick = minf(0.55, _cam_kick + 0.24)
+			else:
+				_cam_kick = minf(0.35, _cam_kick + 0.08)
+			_player.aim_pitch = clampf(_player.aim_pitch + kick_amt, -0.82, 0.78)
+			_recoil_recover = minf(0.06, _recoil_recover + kick_amt)
+		if did_hit:
+			_hud.flash_hit_marker(is_hs)
+			GameState.play_sfx(self, "hit_head" if is_hs else "hit_body")
+			_spawn_dmg_popup(hit_pos + Vector3(0.0, 0.28, 0.0), dmg_dealt, is_hs)
 	if len_s < 0.15:
 		return
 	# Small subtle flash ONLY right at gun barrel tip (never spamming orbs everywhere)
@@ -1068,6 +1157,8 @@ func _deploy_player_shield() -> void:
 
 	var shield_sb := StaticBody3D.new()
 	shield_sb.collision_layer = 1
+	shield_sb.set_meta("gloo_shield", true)
+	shield_sb.set_meta("dmg_pending", 0.0)
 	var cs := CollisionShape3D.new()
 	var bx := BoxShape3D.new()
 	bx.size = Vector3(3.1, 2.25, 0.32)
@@ -1104,15 +1195,25 @@ func _deploy_player_shield() -> void:
 	add_child(shield_sb)
 	shield_sb.global_position = spawn_pos
 	shield_sb.rotation.y = _player.yaw
-	_shields.append({"node": shield_sb, "ttl": 18.0})
+	_shields.append({"node": shield_sb, "wall_mat": wmat, "hp": 260.0, "ttl": 18.0})
 	_hud.show_kill_feed("Deployed %s!" % str(gw_spec["name"]))
 
 
 func _update_shields(delta: float) -> void:
 	for i in range(_shields.size() - 1, -1, -1):
-		_shields[i]["ttl"] = float(_shields[i]["ttl"]) - delta
-		if float(_shields[i]["ttl"]) <= 0.0:
-			var sn := _shields[i]["node"] as Node3D
+		var sh: Dictionary = _shields[i]
+		sh["ttl"] = float(sh["ttl"]) - delta
+		var sn := sh["node"] as Node3D
+		if sn != null and is_instance_valid(sn) and sn.has_meta("dmg_pending"):
+			var pending: float = float(sn.get_meta("dmg_pending", 0.0))
+			if pending > 0.0:
+				sn.set_meta("dmg_pending", 0.0)
+				sh["hp"] = float(sh.get("hp", 260.0)) - pending
+				var wm := sh.get("wall_mat") as StandardMaterial3D
+				if wm != null:
+					var hp_frac: float = clampf(float(sh["hp"]) / 260.0, 0.15, 1.0)
+					wm.albedo_color.a = lerpf(0.35, 0.88, hp_frac)
+		if float(sh["ttl"]) <= 0.0 or float(sh.get("hp", 260.0)) <= 0.0:
 			if sn != null and is_instance_valid(sn):
 				sn.queue_free()
 			_shields.remove_at(i)
