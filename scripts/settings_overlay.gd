@@ -207,6 +207,7 @@ func _build_graphics_page(page: VBoxContainer) -> void:
 	_add_choice_row(page, "Graphics Quality", "quality", ["SMOOTH", "STANDARD", "ULTRA"], [0, 1, 2])
 	_add_choice_row(page, "Anti-Aliasing (MSAA)", "msaa", ["OFF", "2X", "4X"], [0, 1, 2])
 	_add_choice_row(page, "Frame Rate Cap", "fps_cap", ["30 FPS", "60 FPS"], [30, 60])
+	_add_choice_row(page, "Match Sky & Weather", "weather", ["AUTO", "NOON", "SUNSET", "STORM", "NIGHT"], ["auto", "noon", "sunset", "storm", "night"])
 	_add_toggle_row(page, "Dynamic 3D Sun Shadows", "shadows")
 
 

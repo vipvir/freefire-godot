@@ -41,6 +41,8 @@ var _zone_wall_mat: StandardMaterial3D = null
 var _river_mat: StandardMaterial3D = null
 var _cache: Dictionary = {}
 var _time: float = 0.0
+var weather_preset: String = "sunset"
+var _rain_node: CPUParticles3D = null
 
 
 static func river_center_z(x: float) -> float:
@@ -118,6 +120,8 @@ func _ready() -> void:
 
 func _process(delta: float) -> void:
 	_time += delta
+	if _rain_node != null:
+		_rain_node.global_position = Vector3(player_focus_pos.x, player_focus_pos.y + 18.0, player_focus_pos.z)
 	if _river_mat != null:
 		_river_mat.uv1_offset.x = fmod(_time * 0.032, 1.0)
 		_river_mat.uv1_offset.y = sin(_time * 0.45) * 0.04
@@ -169,13 +173,22 @@ func spawn_cargo_plane() -> Node3D:
 	return plane
 
 
+func resolve_weather_preset() -> String:
+	var w: String = str(GameState.settings.get("weather", "auto"))
+	if w == "" or w == "auto":
+		var pool := ["noon", "sunset", "sunset", "storm", "night"]
+		return pool[randi() % pool.size()]
+	return w
+
+
 func _build_sky_and_lighting() -> void:
 	# Hazy tropical afternoon sky with drifting clouds + graded atmosphere.
+	var preset: String = resolve_weather_preset()
+	weather_preset = preset
 	var quality: int = int(GameState.settings.get("quality", 1))
 	var we := WorldEnvironment.new()
-	we.environment = VisualFX.build_environment("match", quality)
+	we.environment = VisualFX.build_environment("match", quality, preset)
 	add_child(we)
-
 	var probe := ReflectionProbe.new()
 	probe.size = Vector3(780.0, 90.0, 920.0)
 	probe.position = Vector3(0.0, 26.0, -80.0)
@@ -184,8 +197,9 @@ func _build_sky_and_lighting() -> void:
 	add_child(probe)
 
 	var sun := DirectionalLight3D.new()
-	sun.light_color = Color(1.0, 0.93, 0.82)
-	sun.light_energy = 1.94
+	var sun_cfg: Dictionary = VisualFX.match_sun_config(weather_preset)
+	sun.light_color = sun_cfg["color"] as Color
+	sun.light_energy = float(sun_cfg["energy"])
 	sun.shadow_enabled = true
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
 	sun.directional_shadow_split_1 = 0.28
@@ -194,8 +208,44 @@ func _build_sky_and_lighting() -> void:
 	sun.shadow_bias = 0.035
 	sun.shadow_normal_bias = 1.4
 	sun.shadow_blur = 1.6
-	sun.rotation_degrees = Vector3(-40.0, 34.0, 0.0)
+	sun.rotation_degrees = sun_cfg["rotation"] as Vector3
 	add_child(sun)
+
+	if weather_preset == "storm":
+		_build_storm_rain()
+
+
+func _build_storm_rain() -> void:
+	var rain := CPUParticles3D.new()
+	rain.name = "StormRain"
+	rain.amount = 320
+	rain.lifetime = 1.15
+	rain.preprocess = 1.0
+	rain.local_coords = false
+	rain.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	rain.emission_box_extents = Vector3(30.0, 1.5, 30.0)
+	rain.direction = Vector3(0.16, -1.0, 0.08)
+	rain.spread = 3.0
+	rain.gravity = Vector3(0.0, -16.0, 0.0)
+	rain.initial_velocity_min = 14.0
+	rain.initial_velocity_max = 20.0
+	rain.scale_amount_min = 0.55
+	rain.scale_amount_max = 1.15
+
+	var quad := QuadMesh.new()
+	quad.size = Vector2(0.022, 0.62)
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.albedo_color = Color(0.72, 0.82, 1.0, 0.38)
+	mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	mat.disable_receive_shadows = true
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	quad.material = mat
+	rain.mesh = quad
+	rain.position = Vector3(0.0, 20.0, 0.0)
+	add_child(rain)
+	_rain_node = rain
 
 
 func _build_warmup_island() -> void:

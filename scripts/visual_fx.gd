@@ -16,6 +16,7 @@ uniform vec3 sun_dir = vec3(0.34, 0.40, 0.85);
 uniform float sun_glow = 1.0;
 uniform float cloud_amount = 0.35;
 uniform float cloud_scale = 1.4;
+uniform float star_amount = 0.0;
 uniform float exposure = 1.0;
 
 float ff_hash(vec2 p) {
@@ -64,6 +65,13 @@ void sky() {
 	vec3 cloud_col = mix(vec3(0.46, 0.48, 0.56), vec3(1.0, 0.84, 0.70), pow(sun_dot, 3.0));
 	col = mix(col, cloud_col, clouds * horizon_fade * cloud_amount);
 
+	// Sparse twinkling stars for night matches.
+	vec2 star_uv = dir.xz / max(0.12, abs(h) + 0.22);
+	float star_cell = ff_hash(floor(star_uv * 190.0));
+	float stars = smoothstep(0.9982, 1.0, star_cell) * smoothstep(0.04, 0.32, h);
+	stars *= 0.72 + 0.28 * sin(TIME * 2.4 + star_cell * 55.0);
+	col += vec3(0.82, 0.90, 1.0) * stars * star_amount;
+
 	COLOR = col * exposure;
 }
 """
@@ -92,24 +100,75 @@ void fragment() {
 """
 
 
+## Per-match sky/weather mood. "auto" is resolved by the match before calling this.
+static func match_mood(preset: String) -> Dictionary:
+	match preset:
+		"noon":
+			return {
+				"zenith": Color(0.10, 0.40, 0.84), "horizon": Color(0.80, 0.88, 0.94),
+				"ground": Color(0.20, 0.25, 0.22), "sun_color": Color(1.0, 0.98, 0.92),
+				"sun_dir": Vector3(0.30, 0.86, 0.42), "sun_glow": 0.75,
+				"clouds": 0.34, "cloud_scale": 2.1, "stars": 0.0, "exposure": 1.00,
+				"fog_color": Color(0.78, 0.84, 0.90), "fog_density": 0.0024,
+				"ambient": 1.00, "tonemap": 1.06, "glow": 0.34, "saturation": 1.08,
+				"sun_light": Color(1.0, 0.97, 0.90), "sun_energy": 2.10,
+				"sun_rot": Vector3(-62.0, 24.0, 0.0),
+			}
+		"storm":
+			return {
+				"zenith": Color(0.24, 0.28, 0.34), "horizon": Color(0.60, 0.61, 0.61),
+				"ground": Color(0.16, 0.17, 0.16), "sun_color": Color(0.90, 0.92, 0.96),
+				"sun_dir": Vector3(0.32, 0.52, 0.78), "sun_glow": 0.30,
+				"clouds": 0.82, "cloud_scale": 2.6, "stars": 0.0, "exposure": 0.98,
+				"fog_color": Color(0.60, 0.63, 0.66), "fog_density": 0.0060,
+				"ambient": 0.72, "tonemap": 1.02, "glow": 0.22, "saturation": 0.88,
+				"sun_light": Color(0.82, 0.86, 0.94), "sun_energy": 0.95,
+				"sun_rot": Vector3(-52.0, 18.0, 0.0),
+			}
+		"night":
+			return {
+				"zenith": Color(0.010, 0.020, 0.055), "horizon": Color(0.055, 0.085, 0.160),
+				"ground": Color(0.010, 0.014, 0.022), "sun_color": Color(0.52, 0.66, 1.0),
+				"sun_dir": Vector3(-0.38, 0.42, 0.82), "sun_glow": 0.42,
+				"clouds": 0.14, "cloud_scale": 1.6, "stars": 1.15, "exposure": 1.55,
+				"fog_color": Color(0.045, 0.070, 0.130), "fog_density": 0.0044,
+				"ambient": 0.52, "tonemap": 1.22, "glow": 0.86, "saturation": 1.04,
+				"sun_light": Color(0.55, 0.68, 1.0), "sun_energy": 0.55,
+				"sun_rot": Vector3(-48.0, 142.0, 0.0),
+			}
+		_:
+			return {
+				"zenith": Color(0.16, 0.42, 0.74), "horizon": Color(0.88, 0.74, 0.58),
+				"ground": Color(0.22, 0.24, 0.20), "sun_color": Color(1.0, 0.92, 0.72),
+				"sun_dir": Vector3(0.42, 0.55, 0.72), "sun_glow": 0.85,
+				"clouds": 0.30, "cloud_scale": 1.9, "stars": 0.0, "exposure": 1.02,
+				"fog_color": Color(0.74, 0.68, 0.58), "fog_density": 0.0032,
+				"ambient": 0.88, "tonemap": 1.06, "glow": 0.42, "saturation": 1.10,
+				"sun_light": Color(1.0, 0.86, 0.70), "sun_energy": 1.85,
+				"sun_rot": Vector3(-26.0, 32.0, 0.0),
+			}
+
+
 ## Builds a sky whose colours, sun and drifting clouds match the requested mood.
-## kind: "lobby" (golden hangar dusk) or "match" (hazy tropical afternoon).
-static func make_sky(kind: String) -> Sky:
+## kind: "lobby" (golden hangar dusk) or "match" (weather preset).
+static func make_sky(kind: String, preset: String = "") -> Sky:
 	var shader := Shader.new()
 	shader.code = SKY_SHADER_CODE
 	var mat := ShaderMaterial.new()
 	mat.shader = shader
 
 	if kind == "match":
-		mat.set_shader_parameter("zenith_color", Color(0.16, 0.42, 0.74))
-		mat.set_shader_parameter("horizon_color", Color(0.88, 0.74, 0.58))
-		mat.set_shader_parameter("ground_color", Color(0.22, 0.24, 0.20))
-		mat.set_shader_parameter("sun_color", Color(1.0, 0.92, 0.72))
-		mat.set_shader_parameter("sun_dir", Vector3(0.42, 0.55, 0.72))
-		mat.set_shader_parameter("sun_glow", 0.85)
-		mat.set_shader_parameter("cloud_amount", 0.30)
-		mat.set_shader_parameter("cloud_scale", 1.9)
-		mat.set_shader_parameter("exposure", 1.02)
+		var mood := match_mood(preset)
+		mat.set_shader_parameter("zenith_color", mood["zenith"])
+		mat.set_shader_parameter("horizon_color", mood["horizon"])
+		mat.set_shader_parameter("ground_color", mood["ground"])
+		mat.set_shader_parameter("sun_color", mood["sun_color"])
+		mat.set_shader_parameter("sun_dir", mood["sun_dir"])
+		mat.set_shader_parameter("sun_glow", mood["sun_glow"])
+		mat.set_shader_parameter("cloud_amount", mood["clouds"])
+		mat.set_shader_parameter("cloud_scale", mood["cloud_scale"])
+		mat.set_shader_parameter("star_amount", mood["stars"])
+		mat.set_shader_parameter("exposure", mood["exposure"])
 	else:
 		mat.set_shader_parameter("zenith_color", Color(0.06, 0.20, 0.52))
 		mat.set_shader_parameter("horizon_color", Color(1.0, 0.60, 0.30))
@@ -119,6 +178,7 @@ static func make_sky(kind: String) -> Sky:
 		mat.set_shader_parameter("sun_glow", 1.15)
 		mat.set_shader_parameter("cloud_amount", 0.22)
 		mat.set_shader_parameter("cloud_scale", 1.3)
+		mat.set_shader_parameter("star_amount", 0.0)
 		mat.set_shader_parameter("exposure", 1.05)
 
 	var sky := Sky.new()
@@ -129,21 +189,27 @@ static func make_sky(kind: String) -> Sky:
 
 
 ## One call produces the whole atmosphere stack for a scene.
-static func build_environment(kind: String, quality: int = 1) -> Environment:
+static func build_environment(kind: String, quality: int = 1, preset: String = "") -> Environment:
+	var mood: Dictionary = match_mood(preset) if kind == "match" else {}
 	var env := Environment.new()
 	env.background_mode = Environment.BG_SKY
-	env.sky = make_sky(kind)
+	env.sky = make_sky(kind, preset)
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
 	env.ambient_light_sky_contribution = 0.72
-	env.ambient_light_energy = 0.95 if kind == "lobby" else 0.88
+	env.ambient_light_energy = 0.95 if kind == "lobby" else float(mood.get("ambient", 0.88))
+	if kind == "match" and preset == "night":
+		# A dark sky alone would make the island unplayable; add soft moonlight fill.
+		env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+		env.ambient_light_color = Color(0.19, 0.25, 0.40)
+		env.ambient_light_energy = 0.90
 	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
-	env.tonemap_exposure = 1.14 if kind == "lobby" else 1.06
+	env.tonemap_exposure = 1.14 if kind == "lobby" else float(mood.get("tonemap", 1.06))
 	env.tonemap_white = 6.0
 
 	# Glow / bloom is the biggest free "console" upgrade on the Mobile renderer.
 	env.glow_enabled = quality >= 1
-	env.glow_intensity = 0.55 if kind == "lobby" else 0.42
+	env.glow_intensity = 0.55 if kind == "lobby" else float(mood.get("glow", 0.42))
 	env.glow_strength = 1.05
 	env.glow_bloom = 0.06
 	env.glow_hdr_threshold = 1.0
@@ -151,9 +217,9 @@ static func build_environment(kind: String, quality: int = 1) -> Environment:
 
 	# Aerial haze: lobby is enclosed and hazy, the island map fades to the skyline.
 	env.fog_enabled = true
-	env.fog_light_color = Color(0.78, 0.62, 0.46) if kind == "lobby" else Color(0.74, 0.72, 0.66)
+	env.fog_light_color = Color(0.78, 0.62, 0.46) if kind == "lobby" else mood.get("fog_color", Color(0.74, 0.72, 0.66))
 	env.fog_light_energy = 0.85
-	env.fog_density = 0.007 if kind == "lobby" else 0.0032
+	env.fog_density = 0.007 if kind == "lobby" else float(mood.get("fog_density", 0.0032))
 	env.fog_sky_affect = 0.35
 	env.fog_aerial_perspective = 0.55 if kind == "lobby" else 0.85
 
@@ -161,9 +227,19 @@ static func build_environment(kind: String, quality: int = 1) -> Environment:
 	env.adjustment_enabled = true
 	env.adjustment_brightness = 1.01
 	env.adjustment_contrast = 1.07
-	env.adjustment_saturation = 1.16 if kind == "lobby" else 1.10
+	env.adjustment_saturation = 1.16 if kind == "lobby" else float(mood.get("saturation", 1.10))
 
 	return env
+
+
+## Sun/moon light values that pair with a match weather preset.
+static func match_sun_config(preset: String) -> Dictionary:
+	var mood := match_mood(preset)
+	return {
+		"color": mood["sun_light"] as Color,
+		"energy": float(mood["sun_energy"]),
+		"rotation": mood["sun_rot"] as Vector3,
+	}
 
 
 ## Full-screen vignette + faint grain. Cheap enough for mobile (alpha overlay only,

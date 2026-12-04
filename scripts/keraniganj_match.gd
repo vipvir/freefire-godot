@@ -109,6 +109,8 @@ func _ready() -> void:
 	_hud = MatchHUD.new()
 	add_child(_hud)
 	_connect_hud()
+	if _map != null:
+		_hud.show_kill_feed("CONDITION · %s" % str(_map.weather_preset).to_upper())
 
 	_spawn_all_50_players()
 	_spawn_all_vehicles()

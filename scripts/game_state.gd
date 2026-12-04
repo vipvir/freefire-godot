@@ -29,6 +29,7 @@ static var settings := {
 	"scope_sens": 0.75,
 	"parachute_sens": 1.0,
 	"auto_pickup": true,
+	"weather": "auto", # auto / noon / sunset / storm / night
 }
 
 static var hud_layout: Dictionary = {}
