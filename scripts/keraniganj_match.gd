@@ -69,6 +69,11 @@ var _step_cd: float = 0.0
 var _was_airborne: bool = false
 var _bot_skill: int = 1
 
+# Timed supply airdrops: parachute crate + high-tier loot + beacon.
+var _airdrop_times: Array[float] = [95.0, 270.0, 450.0]
+var _airdrop_idx: int = 0
+var _airdrops: Array[Dictionary] = []
+
 var _tracers: Array[Dictionary] = []
 var _blood_drops: Array[Dictionary] = []
 var _tracer_mat: StandardMaterial3D = null
@@ -649,8 +654,202 @@ func _physics_process(delta: float) -> void:
 	if _stage == MatchStage.MATCH:
 		_match_elapsed += delta
 		_update_safe_zone(delta)
+		_update_airdrops(delta)
 
 	_update_hud_banner()
+
+
+func _update_airdrops(delta: float) -> void:
+	while _airdrop_idx < _airdrop_times.size() and _match_elapsed >= _airdrop_times[_airdrop_idx]:
+		_airdrop_idx += 1
+		_launch_airdrop()
+	for i in range(_airdrops.size() - 1, -1, -1):
+		var ad: Dictionary = _airdrops[i]
+		var node: Node3D = ad.get("node") as Node3D
+		if node == null:
+			_airdrops.remove_at(i)
+			continue
+		if not bool(ad.get("landed", false)):
+			ad["t"] = float(ad["t"]) + delta
+			var k: float = clampf(float(ad["t"]) / float(ad["dur"]), 0.0, 1.0)
+			# Accelerating descent with a gentle parachute sway.
+			var y: float = lerpf(float(ad["from_y"]), float(ad["to_y"]), k * k)
+			var sway: float = sin(float(ad["t"]) * 1.7) * (1.0 - k) * 1.5
+			node.global_position = Vector3(float(ad["x"]) + sway, y, float(ad["z"]) + sway * 0.6)
+			if k >= 1.0:
+				_land_airdrop(ad)
+		else:
+			ad["life"] = float(ad["life"]) - delta
+			if float(ad["life"]) <= 0.0:
+				node.queue_free()
+				_airdrops.remove_at(i)
+
+
+func _launch_airdrop() -> void:
+	var ang: float = randf() * TAU
+	var rad: float = sqrt(randf()) * maxf(46.0, _zone_radius * 0.60)
+	var px: float = clampf(_zone_center.x + cos(ang) * rad, -KeraniganjMap.MAP_HALF + 45.0, KeraniganjMap.MAP_HALF - 45.0)
+	var pz: float = clampf(_zone_center.y + sin(ang) * rad, -KeraniganjMap.MAP_HALF + 45.0, KeraniganjMap.MAP_HALF - 45.0)
+	var gy: float = maxf(KeraniganjMap.WATER_LEVEL + 0.8, KeraniganjMap.get_terrain_height(px, pz))
+
+	var node := Node3D.new()
+	node.name = "SupplyAirdrop"
+
+	var crate: Node3D = HumanoidPoser._spawn_cosmetic_glb(
+		"res://assets/models/props/airdrop.glb", 1.9,
+		Color(1.0, 0.78, 0.22), Color(1.0, 0.92, 0.55), false)
+	if crate == null:
+		var box := MeshInstance3D.new()
+		var bm := BoxMesh.new()
+		bm.size = Vector3(1.3, 1.0, 1.3)
+		box.mesh = bm
+		var bmat := StandardMaterial3D.new()
+		bmat.albedo_color = Color(0.95, 0.66, 0.16)
+		bmat.emission_enabled = true
+		bmat.emission = Color(1.0, 0.55, 0.10)
+		bmat.emission_energy_multiplier = 0.9
+		box.material_override = bmat
+		node.add_child(box)
+	else:
+		node.add_child(crate)
+
+	# Orange canopy + four ropes.
+	var canopy := Node3D.new()
+	canopy.name = "Canopy"
+	var dome := MeshInstance3D.new()
+	var sphere := SphereMesh.new()
+	sphere.radius = 2.05
+	sphere.height = 1.6
+	sphere.is_hemisphere = true
+	dome.mesh = sphere
+	var dmat := StandardMaterial3D.new()
+	dmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	dmat.albedo_color = Color(1.0, 0.52, 0.12)
+	dmat.emission_enabled = true
+	dmat.emission = Color(1.0, 0.42, 0.10)
+	dmat.emission_energy_multiplier = 0.7
+	dmat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	dome.material_override = dmat
+	dome.position.y = 4.6
+	canopy.add_child(dome)
+	for s in [-1.0, 1.0]:
+		for t in [-1.0, 1.0]:
+			var rope := MeshInstance3D.new()
+			var rope_mesh := CylinderMesh.new()
+			rope_mesh.top_radius = 0.018
+			rope_mesh.bottom_radius = 0.018
+			rope_mesh.height = 3.6
+			rope.mesh = rope_mesh
+			var rmat := StandardMaterial3D.new()
+			rmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			rmat.albedo_color = Color(0.72, 0.68, 0.62, 0.8)
+			rmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			rope.material_override = rmat
+			rope.position = Vector3(s * 0.95, 2.6, t * 0.95)
+			rope.rotation_degrees = Vector3(t * 12.0, 0.0, -s * 12.0)
+			canopy.add_child(rope)
+	node.add_child(canopy)
+
+	# Smoke trail that follows the falling crate.
+	var smoke := CPUParticles3D.new()
+	smoke.name = "Smoke"
+	smoke.amount = 44
+	smoke.lifetime = 1.8
+	smoke.local_coords = false
+	smoke.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
+	smoke.emission_sphere_radius = 0.5
+	smoke.direction = Vector3(0.0, -1.0, 0.0)
+	smoke.spread = 22.0
+	smoke.gravity = Vector3(0.0, -1.2, 0.0)
+	smoke.initial_velocity_min = 0.4
+	smoke.initial_velocity_max = 1.1
+	smoke.scale_amount_min = 0.7
+	smoke.scale_amount_max = 1.8
+	var puff := QuadMesh.new()
+	puff.size = Vector2(1.1, 1.1)
+	var pm := StandardMaterial3D.new()
+	pm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	pm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	pm.albedo_color = Color(0.92, 0.92, 0.94, 0.35)
+	pm.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	pm.disable_receive_shadows = true
+	puff.material = pm
+	smoke.mesh = puff
+	smoke.position.y = -0.6
+	node.add_child(smoke)
+
+	node.global_position = Vector3(px, gy + 96.0, pz)
+	add_child(node)
+	_airdrops.append({
+		"node": node, "x": px, "z": pz, "gy": gy, "t": 0.0, "dur": 13.5,
+		"from_y": gy + 96.0, "to_y": gy + 0.75, "landed": false, "life": 0.0,
+	})
+	_hud.show_kill_feed("SUPPLY AIRDROP INBOUND · HIGH-TIER LOOT")
+	GameState.play_sfx(self, "ui")
+
+
+func _land_airdrop(ad: Dictionary) -> void:
+	ad["landed"] = true
+	ad["life"] = 55.0
+	var px: float = float(ad["x"])
+	var pz: float = float(ad["z"])
+	var gy: float = float(ad["gy"])
+	var node: Node3D = ad.get("node") as Node3D
+	if node != null:
+		node.global_position = Vector3(px, gy + 0.75, pz)
+		var canopy: Node = node.get_node_or_null("Canopy")
+		if canopy != null:
+			canopy.queue_free()
+		var smoke: CPUParticles3D = node.get_node_or_null("Smoke") as CPUParticles3D
+		if smoke != null:
+			smoke.emitting = false
+
+		# Amber beacon so the crate reads from across the island.
+		var beam := MeshInstance3D.new()
+		var cyl := CylinderMesh.new()
+		cyl.top_radius = 0.55
+		cyl.bottom_radius = 0.95
+		cyl.height = 46.0
+		beam.mesh = cyl
+		var bmat := StandardMaterial3D.new()
+		bmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		bmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		bmat.albedo_color = Color(1.0, 0.62, 0.12, 0.22)
+		bmat.emission_enabled = true
+		bmat.emission = Color(1.0, 0.55, 0.10)
+		bmat.emission_energy_multiplier = 1.4
+		bmat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		beam.material_override = bmat
+		beam.position.y = 23.0
+		node.add_child(beam)
+
+		var glow := OmniLight3D.new()
+		glow.light_color = Color(1.0, 0.66, 0.22)
+		glow.light_energy = 2.6
+		glow.omni_range = 11.0
+		glow.position.y = 2.0
+		node.add_child(glow)
+
+	# Burst of high-tier loot in a ring around the crate.
+	var drops: Array[String] = ["awm", "groza", "scope_8x", "armor", "medkit", "shield", "ammo_pack"]
+	drops.shuffle()
+	for i in mini(7, drops.size()):
+		var a: float = TAU * float(i) / 7.0 + randf_range(-0.28, 0.28)
+		var rr: float = randf_range(1.5, 3.0)
+		var lx: float = px + cos(a) * rr
+		var lz: float = pz + sin(a) * rr
+		var ly: float = maxf(KeraniganjMap.WATER_LEVEL + 0.5, KeraniganjMap.get_terrain_height(lx, lz)) + 0.4
+		_map.spawn_loot(drops[i], Vector3(lx, ly, lz), randf() * TAU)
+
+	# Nearby bots contest the drop, creating a natural firefight.
+	for b in _bots:
+		if b.phase != FighterActor.Phase.GROUND:
+			continue
+		if b.global_position.distance_squared_to(Vector3(px, b.global_position.y, pz)) < 12100.0:
+			b.bot_goal = Vector3(px, 0.0, pz)
+
+	_hud.show_kill_feed("SUPPLY AIRDROP LANDED · CONTEST THE BEACON")
+	GameState.play_sfx(self, "land")
 
 
 func _update_player_footsteps(delta: float) -> void:
@@ -679,6 +878,9 @@ func _update_player_footsteps(delta: float) -> void:
 
 func _begin_plane_flight() -> void:
 	_stage = MatchStage.MATCH
+	_match_elapsed = 0.0
+	_airdrop_idx = 0
+	_airdrops.clear()
 	_plane_node = _map.spawn_cargo_plane()
 	_plane_node.global_position = PLANE_START
 	_plane_elapsed = 0.0
