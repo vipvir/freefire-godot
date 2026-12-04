@@ -200,15 +200,16 @@ func _build_sky_and_lighting() -> void:
 	var sun_cfg: Dictionary = VisualFX.match_sun_config(weather_preset)
 	sun.light_color = sun_cfg["color"] as Color
 	sun.light_energy = float(sun_cfg["energy"])
-	sun.shadow_enabled = true
+	sun.shadow_enabled = bool(GameState.settings.get("shadows", false))
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
 	sun.directional_shadow_split_1 = 0.28
-	sun.directional_shadow_max_distance = 68.0
+	sun.directional_shadow_max_distance = 46.0
 	sun.directional_shadow_blend_splits = false
 	sun.shadow_bias = 0.035
 	sun.shadow_normal_bias = 1.4
 	sun.shadow_blur = 1.6
 	sun.rotation_degrees = sun_cfg["rotation"] as Vector3
+	sun.add_to_group("sun_light")
 	add_child(sun)
 
 	if weather_preset == "storm":
@@ -595,7 +596,7 @@ func _build_kashful_field() -> void:
 	var stem_mat := _mat(Color(0.32, 0.56, 0.24), 0.88, 0.0)
 	var plume_mat := _mat(Color(0.96, 0.95, 0.92), 0.82, 0.0)
 
-	var count := 420
+	var count := 260 if int(GameState.settings.get("quality", 0)) == 0 else (340 if int(GameState.settings.get("quality", 0)) == 1 else 420)
 	var mm_stems := MultiMesh.new(); mm_stems.transform_format = MultiMesh.TRANSFORM_3D; mm_stems.mesh = stem_mesh; mm_stems.instance_count = count
 	var mm_plumes := MultiMesh.new(); mm_plumes.transform_format = MultiMesh.TRANSFORM_3D; mm_plumes.mesh = plume_mesh; mm_plumes.instance_count = count
 
@@ -703,10 +704,11 @@ func _build_vegetation_and_hills_rocks() -> void:
 		var mm := MultiMesh.new()
 		mm.transform_format = MultiMesh.TRANSFORM_3D
 		mm.mesh = grass_mesh
-		mm.instance_count = 440
+		var grass_n: int = 180 if int(GameState.settings.get("quality", 0)) == 0 else (300 if int(GameState.settings.get("quality", 0)) == 1 else 440)
+		mm.instance_count = grass_n
 		var g_placed := 0
 		for _i in 600:
-			if g_placed >= 440:
+			if g_placed >= grass_n:
 				break
 			var gx: float = rng.randf_range(-355.0, 355.0)
 			var gz: float = rng.randf_range(-355.0, 355.0)

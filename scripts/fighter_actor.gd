@@ -153,6 +153,8 @@ func setup(p_id: int, p_name: String, p_is_player: bool, p_char_id: String, p_we
 	_shadow_disc = MeshInstance3D.new()
 	_shadow_disc.mesh = _shadow_mesh
 	_shadow_disc.material_override = _shadow_mat
+	_shadow_disc.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_shadow_disc.visibility_range_end = 70.0
 	_shadow_disc.rotation.x = -PI * 0.5
 	_shadow_disc.position = Vector3(0.0, 0.025, 0.0)
 	add_child(_shadow_disc)
@@ -232,6 +234,11 @@ func _load_character_visual(c_id: String) -> void:
 func _enhance_combat_materials(node: Node) -> void:
 	if node is MeshInstance3D:
 		var mi := node as MeshInstance3D
+		# Skinned character shadows are the single most expensive thing in a 50-actor
+		# scene; the contact-shadow disc already grounds every fighter.
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mi.visibility_range_end = 220.0 if is_player else 105.0
+		mi.visibility_range_end_margin = 12.0
 		if mi.mesh != null:
 			for si in mi.mesh.get_surface_count():
 				var m: Material = mi.get_active_material(si)
@@ -239,9 +246,9 @@ func _enhance_combat_materials(node: Node) -> void:
 					m = mi.mesh.surface_get_material(si)
 				if m is BaseMaterial3D:
 					var dup := m.duplicate() as BaseMaterial3D
-					dup.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
-					dup.rim_enabled = true
-					dup.rim = 0.24
+					dup.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+					dup.rim_enabled = is_player or int(GameState.settings.get("quality", 0)) >= 1
+					dup.rim = 0.24 if is_player else 0.12
 					dup.rim_tint = 0.45
 					mi.set_surface_override_material(si, dup)
 	for child in node.get_children():

@@ -21,10 +21,11 @@ static var settings := {
 	"sfx_vol": 0.90,
 	"ui_vol": 0.80,
 	"muted": false,
-	"quality": 1, # 0=Smooth, 1=Standard, 2=Ultra
-	"msaa": 1,    # 0=Off, 1=2x, 2=4x
+	"quality": 0, # 0=Smooth, 1=Standard, 2=Ultra
+	"msaa": 0,    # 0=Off, 1=2x, 2=4x
 	"fps_cap": 60,
-	"shadows": true,
+	"shadows": false,
+	"perf_rev": 2,
 	"general_sens": 1.0,
 	"scope_sens": 0.75,
 	"parachute_sens": 1.0,
@@ -81,6 +82,14 @@ static func ensure_loaded() -> void:
 					for sk in ["nx", "ny", "scale", "alpha"]:
 						if (saved as Dictionary).has(sk):
 							dst[sk] = (saved as Dictionary)[sk]
+		# One-time mobile performance migration: older saves defaulted to
+		# Standard quality + MSAA + shadows, which is too heavy for mid-range GPUs.
+		if int(cfg.get_value("settings", "perf_rev", 0)) < 2:
+			settings["quality"] = 0
+			settings["msaa"] = 0
+			settings["shadows"] = false
+			settings["perf_rev"] = 2
+			save_settings()
 
 
 static func save_settings() -> void:
@@ -119,7 +128,7 @@ static func apply_graphics_and_audio(vp: Viewport) -> void:
 
 	if vp != null:
 		var q: int = int(settings["quality"])
-		vp.scaling_3d_scale = 0.72 if q == 0 else (0.85 if q == 1 else 0.96)
+		vp.scaling_3d_scale = 0.62 if q == 0 else (0.78 if q == 1 else 0.90)
 		var msaa_lvl: int = int(settings["msaa"])
 		if msaa_lvl == 0:
 			vp.msaa_3d = Viewport.MSAA_DISABLED
@@ -128,7 +137,14 @@ static func apply_graphics_and_audio(vp: Viewport) -> void:
 		else:
 			vp.msaa_3d = Viewport.MSAA_4X
 		# Only apply FXAA when MSAA is disabled so GPU never double-processes full-screen AA
-		vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA if (msaa_lvl == 0 and q >= 1) else Viewport.SCREEN_SPACE_AA_DISABLED
+		vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA if (msaa_lvl == 0 and q >= 2) else Viewport.SCREEN_SPACE_AA_DISABLED
+		var tree := vp.get_tree()
+		if tree != null:
+			for n in tree.get_nodes_in_group("sun_light"):
+				var sun := n as DirectionalLight3D
+				if sun != null:
+					sun.shadow_enabled = bool(settings["shadows"])
+					sun.directional_shadow_max_distance = 46.0 if q == 0 else (58.0 if q == 1 else 70.0)
 
 
 static func play_sfx(host: Node, kind: String) -> void:

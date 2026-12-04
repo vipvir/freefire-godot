@@ -74,6 +74,13 @@ var _airdrop_times: Array[float] = [95.0, 270.0, 450.0]
 var _airdrop_idx: int = 0
 var _airdrops: Array[Dictionary] = []
 
+# Dynamic resolution guard: if the GPU can't hold ~50 fps, drop internal 3D
+# resolution step by step (HUD stays native), then recover when there is headroom.
+var _dyn_scale: float = 0.62
+var _dyn_base: float = 0.62
+var _perf_accum: float = 0.0
+var _perf_frames: int = 0
+
 var _tracers: Array[Dictionary] = []
 var _blood_drops: Array[Dictionary] = []
 var _tracer_mat: StandardMaterial3D = null
@@ -89,6 +96,8 @@ var _smoke_clouds: Array[Dictionary] = []
 
 func _ready() -> void:
 	GameState.apply_graphics_and_audio(get_viewport())
+	_dyn_scale = get_viewport().scaling_3d_scale
+	_dyn_base = _dyn_scale
 	_bot_skill = clampi(int(GameState.settings.get("bot_difficulty", 1)), 0, 2)
 
 	_tracer_mat = StandardMaterial3D.new()
@@ -248,13 +257,15 @@ func _spawn_all_50_players() -> void:
 	add_child(_player)
 	_actors.append(_player)
 
-	# 2. 49 AI Bots (Total = 50 Players on Spawn Island!)
+	# 2. AI Bots: fewer actors on weaker GPUs, full 49 (50-player lobby) on Ultra.
+	var _q: int = int(GameState.settings.get("quality", 0))
+	var bot_total: int = 31 if _q == 0 else (39 if _q == 1 else 49)
 	var bot_chars := ["survivor", "winter", "ksk", "widow"]
 	var bot_weapons := ["ak47", "scar", "ump", "mp40", "ac80", "m24", "kar98k", "sks", "aug", "m1887", "deagle", "katana_1"]
-	for i in range(1, 50):
+	for i in range(1, bot_total + 1):
 		var bot := FighterActor.new()
 		bot.setup(i, "BOT-%02d" % i, false, bot_chars[i % bot_chars.size()], bot_weapons[i % bot_weapons.size()], "katana_%d" % (i % 10))
-		var ang: float = float(i) * (TAU / 49.0)
+		var ang: float = float(i) * (TAU / float(bot_total))
 		var rad: float = randf_range(5.5, 21.0)
 		var b_sp: Vector3 = KeraniganjMap.WARMUP_CENTER + Vector3(cos(ang) * rad, 0.0, sin(ang) * rad)
 		b_sp.y = KeraniganjMap.get_terrain_height(b_sp.x, b_sp.z) + 0.25
@@ -379,6 +390,7 @@ func _process(delta: float) -> void:
 	if _stage == MatchStage.ENDED:
 		return
 	var dt: float = minf(delta, 0.05)
+	_update_dynamic_resolution(delta)
 	if _streak_t > 0.0:
 		_streak_t = maxf(0.0, _streak_t - dt)
 		if _streak_t <= 0.0:
@@ -645,6 +657,10 @@ func _physics_process(delta: float) -> void:
 			continue
 		if bot.phase == FighterActor.Phase.PLANE:
 			continue
+		# Far bots only need 30 Hz simulation; halves GDScript AI + physics cost.
+		if _player != null and ((_frame_idx + b_i) % 2) != 0:
+			if bot.global_position.distance_squared_to(_player.global_position) > 3600.0:
+				continue
 		var ai_in: Dictionary = _compute_bot_ai(bot, delta, (b_i + _frame_idx) % 6 == 0, space_state, pl_attackers)
 		bot.step_fighter(delta, ai_in["move"] as Vector2, bool(ai_in["jump"]), bool(ai_in["fire"]), space_state, _actors, _camera.global_position, _frame_idx)
 		if bot.phase == FighterActor.Phase.GROUND:
@@ -850,6 +866,27 @@ func _land_airdrop(ad: Dictionary) -> void:
 
 	_hud.show_kill_feed("SUPPLY AIRDROP LANDED · CONTEST THE BEACON")
 	GameState.play_sfx(self, "land")
+
+
+func _update_dynamic_resolution(delta: float) -> void:
+	_perf_accum += delta
+	_perf_frames += 1
+	if _perf_accum < 1.5:
+		return
+	var fps: float = float(_perf_frames) / maxf(0.01, _perf_accum)
+	_perf_accum = 0.0
+	_perf_frames = 0
+	var vp := get_viewport()
+	if vp == null:
+		return
+	var target: float = _dyn_scale
+	if fps < 48.0:
+		target = maxf(0.45, _dyn_scale - 0.06)
+	elif fps > 57.0:
+		target = minf(_dyn_base, _dyn_scale + 0.03)
+	if absf(target - _dyn_scale) > 0.001:
+		_dyn_scale = target
+		vp.scaling_3d_scale = _dyn_scale
 
 
 func _update_player_footsteps(delta: float) -> void:

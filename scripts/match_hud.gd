@@ -46,6 +46,7 @@ var _buff_lbl: Label
 var _phase_lbl: Label
 var _feed_lbl: Label
 var _feed_t: float = 0.0
+var _minimap_tick: int = 0
 var _gun_lbl: Label
 var _ammo_lbl: Label
 
@@ -457,9 +458,13 @@ func update_hud(player: FighterActor, alive_cnt: int, phase_banner: String, p_ph
 			_crouch_pad.set_text("STAND" if player.is_crouching else "CROUCH")
 		set_reload_progress(clampf(1.0 - (player.reload_timer / 1.45), 0.0, 1.0) if player.reload_timer > 0.0 else 0.0)
 
-		_minimap.update_data(player.global_position, player.yaw, zone_c, zone_r, next_c, next_r, plane_pos, p_phase == FighterActor.Phase.PLANE, bots, vehicles, marker_active, marker_pos)
-		if _big_map != null and _map_modal != null and _map_modal.visible:
-			_big_map.update_data(player.global_position, player.yaw, zone_c, zone_r, next_c, next_r, plane_pos, p_phase == FighterActor.Phase.PLANE, bots, vehicles, marker_active, marker_pos)
+		# Custom-drawn minimap is expensive; 10 Hz is visually indistinguishable and
+		# keeps the HUD off the render thread's back.
+		_minimap_tick += 1
+		if _minimap_tick % 6 == 0:
+			_minimap.update_data(player.global_position, player.yaw, zone_c, zone_r, next_c, next_r, plane_pos, p_phase == FighterActor.Phase.PLANE, bots, vehicles, marker_active, marker_pos)
+			if _big_map != null and _map_modal != null and _map_modal.visible:
+				_big_map.update_data(player.global_position, player.yaw, zone_c, zone_r, next_c, next_r, plane_pos, p_phase == FighterActor.Phase.PLANE, bots, vehicles, marker_active, marker_pos)
 
 	_phase_lbl.text = phase_banner
 	var in_plane: bool = (p_phase == FighterActor.Phase.PLANE)
