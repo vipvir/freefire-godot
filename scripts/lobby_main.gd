@@ -70,6 +70,7 @@ func _ready() -> void:
 	_load_character(_current_char)
 	_equip_weapon(_current_weapon)
 	_update_camera(1.0)
+	VisualFX.attach_vignette(self, 0.34, Color(0.02, 0.02, 0.05))
 
 
 func _process(delta: float) -> void:

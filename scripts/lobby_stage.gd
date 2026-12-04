@@ -28,38 +28,10 @@ func _process(delta: float) -> void:
 
 
 func _build_environment() -> void:
-	# Vibrant Free Fire Bermuda sunset coastal sky (bright blue zenith -> warm amber horizon!)
-	var sky_mat := ProceduralSkyMaterial.new()
-	sky_mat.sky_top_color = Color(0.14, 0.42, 0.78)
-	sky_mat.sky_horizon_color = Color(0.95, 0.64, 0.36)
-	sky_mat.sky_curve = 0.16
-	sky_mat.ground_bottom_color = Color(0.12, 0.18, 0.28)
-	sky_mat.ground_horizon_color = Color(0.74, 0.50, 0.34)
-	sky_mat.sun_angle_max = 18.0
-	sky_mat.sun_curve = 0.11
-
-	var sky := Sky.new()
-	sky.sky_material = sky_mat
-
-	var env := Environment.new()
-	env.background_mode = Environment.BG_SKY
-	env.sky = sky
-	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	env.ambient_light_sky_contribution = 0.65
-	env.ambient_light_energy = 0.92
-	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
-	env.tonemap_mode = Environment.TONE_MAPPER_ACES
-	env.tonemap_exposure = 1.12
-	env.glow_enabled = true
-	env.glow_intensity = 0.35
-	env.glow_bloom = 0.08
-	env.fog_enabled = true
-	env.fog_light_color = Color(0.68, 0.56, 0.48)
-	env.fog_light_energy = 0.75
-	env.fog_density = 0.008
-
+	# Golden coastal sunset sky, drifting clouds, aerial haze and colour grade.
+	var quality: int = int(GameState.settings.get("quality", 1))
 	var we := WorldEnvironment.new()
-	we.environment = env
+	we.environment = VisualFX.build_environment("lobby", quality)
 	add_child(we)
 
 	var probe := ReflectionProbe.new()

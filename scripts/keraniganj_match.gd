@@ -114,6 +114,7 @@ func _ready() -> void:
 	_spawn_all_vehicles()
 	_build_marker_beacon()
 	_next_center = Vector2(randf_range(-55.0, 55.0), randf_range(-55.0, 55.0))
+	VisualFX.attach_vignette(self, 0.26, Color(0.02, 0.03, 0.05))
 
 
 func _apply_shadow_setting() -> void:

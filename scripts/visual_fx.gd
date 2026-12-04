@@ -1,0 +1,237 @@
+class_name VisualFX
+extends RefCounted
+
+## Shared presentation layer: sky, atmosphere, colour grade and screen effects.
+## Kept renderer-agnostic (Mobile renderer) so it works on phones: no SSAO/SSR/SDFGI.
+## Everything is built procedurally at runtime, so there are no extra asset files.
+
+const SKY_SHADER_CODE := """
+shader_type sky;
+
+uniform vec3 zenith_color : source_color = vec3(0.07, 0.25, 0.58);
+uniform vec3 horizon_color : source_color = vec3(0.96, 0.62, 0.34);
+uniform vec3 ground_color : source_color = vec3(0.10, 0.12, 0.12);
+uniform vec3 sun_color : source_color = vec3(1.0, 0.86, 0.58);
+uniform vec3 sun_dir = vec3(0.34, 0.40, 0.85);
+uniform float sun_glow = 1.0;
+uniform float cloud_amount = 0.35;
+uniform float cloud_scale = 1.4;
+uniform float exposure = 1.0;
+
+float ff_hash(vec2 p) {
+	return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+}
+
+float ff_noise(vec2 p) {
+	vec2 i = floor(p);
+	vec2 f = fract(p);
+	vec2 u = f * f * (3.0 - 2.0 * f);
+	float a = ff_hash(i);
+	float b = ff_hash(i + vec2(1.0, 0.0));
+	float c = ff_hash(i + vec2(0.0, 1.0));
+	float d = ff_hash(i + vec2(1.0, 1.0));
+	return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
+float ff_fbm(vec2 p) {
+	float v = 0.0;
+	float amp = 0.5;
+	for (int i = 0; i < 4; i++) {
+		v += amp * ff_noise(p);
+		p *= 2.07;
+		amp *= 0.5;
+	}
+	return v;
+}
+
+void sky() {
+	vec3 dir = normalize(EYEDIR);
+	float h = dir.y;
+	float t = pow(clamp(h, 0.0, 1.0), 0.45);
+	vec3 col = mix(horizon_color, zenith_color, t);
+	col = mix(ground_color, col, smoothstep(-0.18, 0.0, h));
+
+	vec3 sd = normalize(sun_dir);
+	float sun_dot = max(dot(dir, sd), 0.0);
+	col += sun_color * pow(sun_dot, 1400.0) * 8.0;
+	col += sun_color * pow(sun_dot, 20.0) * 0.22 * sun_glow;
+	col += sun_color * pow(sun_dot, 3.0) * 0.055 * sun_glow;
+
+	vec2 cuv = dir.xz / max(0.08, abs(h) + 0.18);
+	float clouds = ff_fbm(cuv * cloud_scale + vec2(TIME * 0.006, TIME * 0.004));
+	clouds = smoothstep(0.54, 0.88, clouds);
+	float horizon_fade = smoothstep(0.02, 0.30, h);
+	vec3 cloud_col = mix(vec3(0.46, 0.48, 0.56), vec3(1.0, 0.84, 0.70), pow(sun_dot, 3.0));
+	col = mix(col, cloud_col, clouds * horizon_fade * cloud_amount);
+
+	COLOR = col * exposure;
+}
+"""
+
+const VIGNETTE_SHADER_CODE := """
+shader_type canvas_item;
+
+uniform vec4 tint : source_color = vec4(0.02, 0.03, 0.06, 1.0);
+uniform float strength = 0.42;
+uniform float inner_radius = 0.38;
+uniform float outer_radius = 0.95;
+uniform float grain = 0.018;
+
+float vf_hash(vec2 p) {
+	return fract(sin(dot(p, vec2(41.3, 289.1))) * 43758.5453);
+}
+
+void fragment() {
+	vec2 uv = UV;
+	float d = distance(uv, vec2(0.5, 0.5)) * 1.41421356;
+	float shade = smoothstep(inner_radius, outer_radius, d) * strength;
+	// Subtle animated film grain keeps flat 3D gradients from banding on phones.
+	float n = (vf_hash(uv * vec2(1920.0, 1080.0) + fract(TIME) * 61.0) - 0.5) * grain;
+	COLOR = vec4(tint.rgb, clamp(shade + max(0.0, n), 0.0, 1.0));
+}
+"""
+
+
+## Builds a sky whose colours, sun and drifting clouds match the requested mood.
+## kind: "lobby" (golden hangar dusk) or "match" (hazy tropical afternoon).
+static func make_sky(kind: String) -> Sky:
+	var shader := Shader.new()
+	shader.code = SKY_SHADER_CODE
+	var mat := ShaderMaterial.new()
+	mat.shader = shader
+
+	if kind == "match":
+		mat.set_shader_parameter("zenith_color", Color(0.16, 0.42, 0.74))
+		mat.set_shader_parameter("horizon_color", Color(0.88, 0.74, 0.58))
+		mat.set_shader_parameter("ground_color", Color(0.22, 0.24, 0.20))
+		mat.set_shader_parameter("sun_color", Color(1.0, 0.92, 0.72))
+		mat.set_shader_parameter("sun_dir", Vector3(0.42, 0.55, 0.72))
+		mat.set_shader_parameter("sun_glow", 0.85)
+		mat.set_shader_parameter("cloud_amount", 0.30)
+		mat.set_shader_parameter("cloud_scale", 1.9)
+		mat.set_shader_parameter("exposure", 1.02)
+	else:
+		mat.set_shader_parameter("zenith_color", Color(0.06, 0.20, 0.52))
+		mat.set_shader_parameter("horizon_color", Color(1.0, 0.60, 0.30))
+		mat.set_shader_parameter("ground_color", Color(0.12, 0.10, 0.12))
+		mat.set_shader_parameter("sun_color", Color(1.0, 0.84, 0.52))
+		mat.set_shader_parameter("sun_dir", Vector3(0.36, 0.32, 0.88))
+		mat.set_shader_parameter("sun_glow", 1.15)
+		mat.set_shader_parameter("cloud_amount", 0.22)
+		mat.set_shader_parameter("cloud_scale", 1.3)
+		mat.set_shader_parameter("exposure", 1.05)
+
+	var sky := Sky.new()
+	sky.sky_material = mat
+	sky.radiance_size = Sky.RADIANCE_SIZE_128
+	sky.process_mode = Sky.PROCESS_MODE_AUTOMATIC
+	return sky
+
+
+## One call produces the whole atmosphere stack for a scene.
+static func build_environment(kind: String, quality: int = 1) -> Environment:
+	var env := Environment.new()
+	env.background_mode = Environment.BG_SKY
+	env.sky = make_sky(kind)
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+	env.ambient_light_sky_contribution = 0.72
+	env.ambient_light_energy = 0.95 if kind == "lobby" else 0.88
+	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
+	env.tonemap_mode = Environment.TONE_MAPPER_ACES
+	env.tonemap_exposure = 1.14 if kind == "lobby" else 1.06
+	env.tonemap_white = 6.0
+
+	# Glow / bloom is the biggest free "console" upgrade on the Mobile renderer.
+	env.glow_enabled = quality >= 1
+	env.glow_intensity = 0.55 if kind == "lobby" else 0.42
+	env.glow_strength = 1.05
+	env.glow_bloom = 0.06
+	env.glow_hdr_threshold = 1.0
+	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_SCREEN
+
+	# Aerial haze: lobby is enclosed and hazy, the island map fades to the skyline.
+	env.fog_enabled = true
+	env.fog_light_color = Color(0.78, 0.62, 0.46) if kind == "lobby" else Color(0.74, 0.72, 0.66)
+	env.fog_light_energy = 0.85
+	env.fog_density = 0.007 if kind == "lobby" else 0.0032
+	env.fog_sky_affect = 0.35
+	env.fog_aerial_perspective = 0.55 if kind == "lobby" else 0.85
+
+	# Colour grade: slightly warm, punchy but not cartoonish.
+	env.adjustment_enabled = true
+	env.adjustment_brightness = 1.01
+	env.adjustment_contrast = 1.07
+	env.adjustment_saturation = 1.16 if kind == "lobby" else 1.10
+
+	return env
+
+
+## Full-screen vignette + faint grain. Cheap enough for mobile (alpha overlay only,
+## no screen-texture copy). Added on a low layer so HUD stays crisp above it.
+static func attach_vignette(parent: Node, strength: float = 0.42, tint: Color = Color(0.02, 0.03, 0.06)) -> CanvasLayer:
+	if parent == null:
+		return null
+	var layer := CanvasLayer.new()
+	layer.name = "FxVignetteLayer"
+	layer.layer = 0
+	var rect := ColorRect.new()
+	rect.name = "Vignette"
+	rect.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	rect.color = Color.WHITE
+	var shader := Shader.new()
+	shader.code = VIGNETTE_SHADER_CODE
+	var mat := ShaderMaterial.new()
+	mat.shader = shader
+	mat.set_shader_parameter("strength", strength)
+	mat.set_shader_parameter("tint", tint)
+	rect.material = mat
+	layer.add_child(rect)
+	parent.add_child(layer)
+	return layer
+
+
+## Modern phones are 19.5:9 with punch-hole/notch cut-outs. Shrink the UI root to
+## the safe rect (converted from physical pixels to canvas units) so HUD buttons
+## and the lobby dashboard never sit under a notch or rounded corner.
+static func apply_safe_area(root: Control, min_pad: float = 4.0) -> void:
+	if root == null or not root.is_inside_tree():
+		return
+	var vp_size: Vector2 = root.get_viewport_rect().size
+	if vp_size.x < 10.0 or vp_size.y < 10.0:
+		return
+	var win: Vector2i = DisplayServer.window_get_size()
+	var safe: Rect2i = DisplayServer.get_display_safe_area()
+	if win.x <= 0 or win.y <= 0 or safe.size.x <= 0 or safe.size.y <= 0:
+		return
+	var kx: float = vp_size.x / float(win.x)
+	var ky: float = vp_size.y / float(win.y)
+	var l: float = float(safe.position.x) * kx
+	var t: float = float(safe.position.y) * ky
+	var r: float = float(win.x - (safe.position.x + safe.size.x)) * kx
+	var b: float = float(win.y - (safe.position.y + safe.size.y)) * ky
+	# Safety cap: never let a bad safe-area reading eat the UI.
+	var max_x: float = vp_size.x * 0.075
+	var max_y: float = vp_size.y * 0.075
+	l = clampf(l, 0.0, max_x)
+	r = clampf(r, 0.0, max_x)
+	t = clampf(t, 0.0, max_y)
+	b = clampf(b, 0.0, max_y)
+	root.offset_left = l + min_pad
+	root.offset_top = t + min_pad
+	root.offset_right = -(r + min_pad)
+	root.offset_bottom = -(b + min_pad)
+
+
+## Soft radial texture used for cheap contact shadows / ground halos.
+static func make_radial_texture(size: int = 64, inner: Color = Color(0, 0, 0, 0.55), outer: Color = Color(0, 0, 0, 0.0)) -> ImageTexture:
+	var img := Image.create(size, size, false, Image.FORMAT_RGBA8)
+	var c: float = float(size - 1) * 0.5
+	for y in size:
+		for x in size:
+			var dx: float = (float(x) - c) / c
+			var dy: float = (float(y) - c) / c
+			var d: float = clampf(sqrt(dx * dx + dy * dy), 0.0, 1.0)
+			var a: float = lerpf(inner.a, outer.a, smoothstep(0.35, 1.0, d))
+			img.set_pixel(x, y, Color(inner.r, inner.g, inner.b, a))
+	return ImageTexture.create_from_image(img)

@@ -70,6 +70,7 @@ var _item_pads: Dictionary = {}
 
 var _crosshair: _CrosshairView
 var _scope_overlay: Control
+var _hud_root: Control = null
 var _dmg_vignette: ColorRect = null
 var _dmg_vig_t: float = 0.0
 var _combat_pads: Array[_RoundPad] = []
@@ -348,7 +349,7 @@ func apply_hud_layout() -> void:
 	var vp: Viewport = get_viewport()
 	if vp == null:
 		return
-	var vp_sz: Vector2 = vp.get_visible_rect().size
+	var vp_sz: Vector2 = _hud_root.size if _hud_root != null else vp.get_visible_rect().size
 	if vp_sz.x < 10.0 or vp_sz.y < 10.0:
 		return
 	for bid in _layout_widgets.keys():
@@ -503,6 +504,8 @@ func _build_hud() -> void:
 	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(root)
+	_hud_root = root
+	VisualFX.apply_safe_area(root)
 
 	_dmg_vignette = ColorRect.new()
 	_dmg_vignette.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)

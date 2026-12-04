@@ -268,6 +268,7 @@ func _build_ui() -> void:
 	root.set_anchors_preset(Control.PRESET_FULL_RECT)
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(root)
+	VisualFX.apply_safe_area(root)
 
 	_build_top_bar(root)
 	_build_main_lobby_screen(root)
