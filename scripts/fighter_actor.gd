@@ -224,7 +224,7 @@ func _load_character_visual(c_id: String) -> void:
 	if is_player:
 		HumanoidPoser.apply_outfit_to_model(_model_root, GameState.selected_outfit)
 	_skeleton = HumanoidPoser.find_skeleton(_model_root)
-	_bones = HumanoidPoser.cache_bones(_skeleton)
+	_bones = HumanoidPoser.cache_bones(_skeleton, _model_root)
 	if is_player and _skeleton != null:
 		HumanoidPoser.attach_cosmetic_gear(_skeleton, _bones, _pivot, GameState.selected_headgear, GameState.selected_backpack)
 

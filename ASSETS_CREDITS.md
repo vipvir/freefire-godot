@@ -40,4 +40,17 @@ Downloaded via Sketchfab Data API v3 for FreeFire Godot (`vipvir/freefire-godot`
 - **AC80 DMR Rifle** (`assets/models/guns/dmr_ac80.glb`): (`12bea6cc5949427590725eee7990c2cc`)
 
 ## Sketchfab Real 3D Guns & Melee Pack (15)
-- **SCAR-L** (`b2e9c510a4424ff3bd94c57bc62959d9`), **AUG A1** (`eaccd7c21e6e4671abbe5f4ad54337c7`), **M4A1 / Perun** (`c9ca2fef01a24787bdd533ceb7bf7c42`), **MP40** (`f532f7ca09874e4da8d4916490697964`), **FN P90** (`150101751e824b7fb83139caf1266f09`), **SPAS-12** (`c95154ea2348443e9195250a6ad122cb`), **AWM** (`00f1e5c30fb7453a8d429848ec893c6f`), **M249** (`88f1c32fdeef49689808b06feb30e3e0`), **USP Pistol** (`93789f0b29d04422ac75f38baf9402b3`), **Glock-17/18** (`aeb171380b2b490c80aa04b4ee1a9366`), **Revolver** (`9191c62d1cec4087809102dcc81493bb`), **M500 Magnum** (`fe79d4a23da8403a88a8f0fc792737e5`), **Mini Uzi** (`4b585cdf292d4f0798ce40f0d5ff2507`), **Katana** (`b061754e94ce434cbe1396b3bb6d8abc`), **Karambit Knife** (`babd8edd1884452293341500517e6418`).
+- **SCAR-L** (`b2e9c510a4424ff3bd94c57bc62959d9`), **AUG A1** (`eaccd7c21e6e4671abbe5f4ad54337c7`), **M4A1 / Perun** (`c9ca2fef01a24787bdd533ceb7bf7c42`), **MP40** (`f532f7ca09874e4da8d4916490697964`), **FN P90** (`150101751e824b7fb83139caf1266f09`), **SPAS-12** (`c95154ea2348443e9195250a6ad122cb`), **AWM** (`00f1e5c30fb7453a8d429848ec893c6f`), **M249** (`88f1c32fdeef49689808b06feb30e3e0`), **USP Pistol** (`93789f0b29d04422ac75f38baf9402b3`), **TTI Pit Viper / G18** (`2daaf7fe78604ee7941a4ad5fd4d0153`), **Desert Eagle** (`32838f1430494894911b077ab281b6a7`), **Revolver** (`9191c62d1cec4087809102dcc81493bb`), **M500 Magnum** (`fe79d4a23da8403a88a8f0fc792737e5`), **Mini Uzi** (`4b585cdf292d4f0798ce40f0d5ff2507`), **Katana** (`b061754e94ce434cbe1396b3bb6d8abc`), **Knife** (`babd8edd1884452293341500517e6418`).
+
+## High-End Tactical Props, Gear & Vehicle Pack (11)
+- **Sports Sedan (BMW E34)** (`assets/models/vehicles/sedan.glb`): (`ffe1a3a1bcb34e0bb80f1aa41c9edb46`)
+- **Ranger Rucksack** (`assets/models/props/backpack_tac.glb`): (`ba8cd12090ce40ca8a649cf6d8cf8096`)
+- **Military Assault Backpack** (`assets/models/props/backpack_mil.glb`): (`440e9aabe30f41e6b9c5a2841f447971`)
+- **Tactical Helmet w/ Headset** (`assets/models/props/helmet_tac.glb`): (`82adf376164f4d99a4e0b2949930e2ad`)
+- **Baseball Cap** (`assets/models/props/cap.glb`): (`75d11d363e1c4884a714a776049ea4a0`)
+- **Tactical Visor Helmet** (`assets/models/props/helmet_mask.glb`): (`1d1889514b5047189d64ea690777134a`)
+- **M67 Frag Grenade** (`assets/models/props/grenade.glb`): (`05e2a29118c3408eaa574bcec6997aba`)
+- **Field Medkit** (`assets/models/props/medkit.glb`): (`5667da354ff648c3ac29c75b168c133c`)
+- **Plate Carrier Vest** (`assets/models/props/vest.glb`): (`abe8e567ae72431384ee7535845b6f45`)
+- **Holosight Scope** (`assets/models/props/scope.glb`): (`a99f1fc705e04d5cb4eaf32089ea5744`)
+- **Ammo Box** (`assets/models/props/ammo_box.glb`): (`06e8b2daf267410985a98081ce1379e4`)

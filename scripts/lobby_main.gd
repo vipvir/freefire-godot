@@ -32,6 +32,7 @@ var _current_headgear: String = "head_none"
 var _current_backpack: String = "pack_olive"
 var _current_gun_skin: String = "skin_default"
 var _inspect_gun_mode: bool = false
+var _stage_mode: String = "lobby"
 var _showcase_gun: Node3D = null
 var _target_yaw: float = 0.20
 var _current_yaw: float = 0.20
@@ -97,9 +98,21 @@ func _update_camera(delta: float) -> void:
 	var look_at_pt: Vector3
 	var desired_fov: float
 	if _inspect_gun_mode:
-		desired_pos = Vector3(0.24, 1.18, 1.25) + cine * 0.4
-		look_at_pt = Vector3(0.08, 1.08, 0.0)
-		desired_fov = 34.0
+		desired_pos = Vector3(0.22, 1.14, 1.38) + cine * 0.4
+		look_at_pt = Vector3(0.22, 1.02, 0.0)
+		desired_fov = 36.0
+	elif _stage_mode == "vault":
+		desired_pos = Vector3(0.68, 1.14, 2.95) + cine
+		look_at_pt = Vector3(0.68, 0.96, 0.0)
+		desired_fov = 40.0
+	elif _stage_mode == "weapon":
+		desired_pos = Vector3(0.18, 1.14, 2.75) + cine
+		look_at_pt = Vector3(0.18, 0.98, 0.0)
+		desired_fov = 40.0
+	elif _stage_mode == "character":
+		desired_pos = Vector3(0.08, 1.16, 3.00) + cine
+		look_at_pt = Vector3(0.08, 0.96, 0.0)
+		desired_fov = 41.0
 	else:
 		desired_pos = (Vector3(0.0, 1.32, 2.05) if _is_closeup else Vector3(0.0, 1.15, 3.25)) + cine
 		look_at_pt = Vector3(0.0, 1.28, 0.0) if _is_closeup else Vector3(0.0, 0.96, 0.0)
@@ -163,6 +176,9 @@ func _connect_ui() -> void:
 		_inspect_gun_mode = en
 		_rebuild_showcase_gun()
 	)
+	_ui.stage_mode_changed.connect(func(m: String) -> void:
+		_stage_mode = m
+	)
 	_ui.mode_selected.connect(func(mode_id: String) -> void:
 		_ui.show_toast("Mode Ready: %s" % mode_id.to_upper())
 	)
@@ -208,7 +224,7 @@ func _load_character(char_id: String) -> void:
 	HumanoidPoser.stop_all_animations(_model_root)
 	HumanoidPoser.normalize_character_height(_model_root, 1.72)
 	_skeleton = HumanoidPoser.find_skeleton(_model_root)
-	_bones = HumanoidPoser.cache_bones(_skeleton)
+	_bones = HumanoidPoser.cache_bones(_skeleton, _model_root)
 
 	_enhance_hero_materials(_model_root, char_id == "jorina")
 	HumanoidPoser.apply_outfit_to_model(_model_root, _current_outfit)

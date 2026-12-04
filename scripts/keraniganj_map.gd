@@ -869,41 +869,32 @@ func spawn_loot(kind: String, pos: Vector3, phase: float = 0.0) -> void:
 		var g_vis: Node3D = HumanoidPoser.build_normalized_gun(kind)
 		g_vis.scale = Vector3.ONE * 1.15
 		node.add_child(g_vis)
-	elif kind == "ammo_pack":
-		var bx := MeshInstance3D.new(); var bm := BoxMesh.new(); bm.size = Vector3(0.40, 0.24, 0.28); bx.mesh = bm
-		bx.material_override = _mat(Color(0.26, 0.36, 0.18), 0.55, 0.25); node.add_child(bx)
-		var band := MeshInstance3D.new(); var b2 := BoxMesh.new(); b2.size = Vector3(0.42, 0.08, 0.30); band.mesh = b2
-		band.material_override = _mat(col, 0.35, 0.4); node.add_child(band)
-	elif kind == "medkit":
-		var mbox := MeshInstance3D.new(); var bm := BoxMesh.new(); bm.size = Vector3(0.38, 0.18, 0.30); mbox.mesh = bm
-		mbox.material_override = _mat(Color(0.95, 0.95, 0.95), 0.35, 0.1); node.add_child(mbox)
-		var cross := MeshInstance3D.new(); var cm := BoxMesh.new(); cm.size = Vector3(0.22, 0.20, 0.10); cross.mesh = cm
-		cross.material_override = _mat(col, 0.3, 0.1); node.add_child(cross)
-	elif kind.begins_with("scope") or kind.begins_with("acc_"):
-		var att_m := MeshInstance3D.new()
-		var cyl := CylinderMesh.new(); cyl.top_radius = 0.12; cyl.bottom_radius = 0.12; cyl.height = 0.34
-		att_m.mesh = cyl; att_m.rotation.z = PI * 0.5
-		att_m.material_override = _mat(col, 0.25, 0.65); node.add_child(att_m)
-	elif kind.begins_with("bomb"):
-		var b_spec: Dictionary = ArmoryDB.get_bomb_spec(kind)
-		var orb := MeshInstance3D.new(); var sm := SphereMesh.new(); sm.radius = 0.19; sm.height = 0.36; orb.mesh = sm
-		orb.material_override = _mat(b_spec["col"] as Color, 0.35, 0.25); node.add_child(orb)
-	elif kind == "mojo" or kind == "tiger":
-		var bot := MeshInstance3D.new(); var cm := CylinderMesh.new(); cm.top_radius = 0.08 if kind == "mojo" else 0.11; cm.bottom_radius = 0.11; cm.height = 0.38 if kind == "mojo" else 0.28
-		bot.mesh = cm; bot.material_override = _mat(col, 0.25, 0.25); node.add_child(bot)
-	elif kind == "herb":
-		var bowl := MeshInstance3D.new(); var sm := SphereMesh.new(); sm.radius = 0.20; sm.height = 0.22; bowl.mesh = sm
-		bowl.material_override = _mat(Color(0.16, 0.78, 0.28), 0.55, 0.05); node.add_child(bowl)
-	elif kind == "steak":
-		var slab := MeshInstance3D.new(); var bm := BoxMesh.new(); bm.size = Vector3(0.38, 0.12, 0.26); slab.mesh = bm
-		slab.material_override = _mat(Color(0.62, 0.24, 0.14), 0.55, 0.1); node.add_child(slab)
-	elif kind == "shield":
-		var wall := MeshInstance3D.new(); var bm := BoxMesh.new(); bm.size = Vector3(0.42, 0.34, 0.10); wall.mesh = bm
-		var smat := _mat(Color(0.22, 0.86, 1.0), 0.2, 0.15); smat.emission_enabled = true; smat.emission = Color(0.12, 0.68, 0.95); smat.emission_energy_multiplier = 0.8
-		wall.material_override = smat; node.add_child(wall)
 	else:
-		var box := MeshInstance3D.new(); var bm := BoxMesh.new(); bm.size = Vector3(0.42, 0.28, 0.34); box.mesh = bm
-		box.material_override = _mat(col, 0.42, 0.2); node.add_child(box)
+		var prop_path := "res://assets/models/props/crate.glb"
+		var prop_dim := 0.44
+		var prop_raw := false
+		var prop_acc := col.lightened(0.22)
+		if kind == "ammo_pack":
+			prop_path = "res://assets/models/props/ammo_box.glb"; prop_dim = 0.48; prop_raw = true
+		elif kind == "medkit":
+			prop_path = "res://assets/models/props/medkit.glb"; prop_dim = 0.46; prop_raw = true
+		elif kind.begins_with("scope") or kind.begins_with("acc_"):
+			prop_path = "res://assets/models/props/scope.glb"; prop_dim = 0.38; prop_raw = (kind == "scope_2x")
+		elif kind.begins_with("bomb"):
+			prop_path = "res://assets/models/props/grenade.glb"; prop_dim = 0.36; prop_raw = (kind == "bomb_frag")
+			prop_acc = ArmoryDB.get_bomb_spec(kind).get("glow", col) as Color
+		elif kind == "armor":
+			prop_path = "res://assets/models/props/vest.glb"; prop_dim = 0.54; prop_raw = true
+		elif kind == "herb":
+			prop_path = "res://assets/models/props/medkit.glb"; prop_dim = 0.40; prop_raw = false
+		elif kind == "shield":
+			prop_path = "res://assets/models/props/crate.glb"; prop_dim = 0.44; prop_raw = false
+		var glb_prop: Node3D = HumanoidPoser._spawn_cosmetic_glb(prop_path, prop_dim, col, prop_acc, prop_raw)
+		if glb_prop != null:
+			node.add_child(glb_prop)
+		else:
+			var box := MeshInstance3D.new(); var bm := BoxMesh.new(); bm.size = Vector3(0.42, 0.28, 0.34); box.mesh = bm
+			box.material_override = _mat(col, 0.42, 0.2); node.add_child(box)
 
 	add_child(node)
 	loot_items.append({"kind": kind, "pos": pos, "node": node, "active": true, "base_y": pos.y, "phase": phase})

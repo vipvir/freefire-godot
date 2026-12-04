@@ -1298,26 +1298,27 @@ func _throw_player_bomb() -> void:
 	var start_pos: Vector3 = _player.global_position + Vector3(0.0, 1.45, 0.0) + throw_dir * 0.75
 
 	var g_node := Node3D.new()
-	var body := MeshInstance3D.new()
-	var sm := SphereMesh.new()
-	sm.radius = 0.14; sm.height = 0.28
-	body.mesh = sm
-	var gmat := StandardMaterial3D.new()
-	gmat.albedo_color = b_spec["col"] as Color
-	gmat.roughness = 0.45
-	body.material_override = gmat
-	g_node.add_child(body)
-
-	var fuse := MeshInstance3D.new()
-	var fm := CylinderMesh.new()
-	fm.top_radius = 0.06; fm.bottom_radius = 0.06; fm.height = 0.09
-	fuse.mesh = fm
-	fuse.position = Vector3(0.0, 0.14, 0.0)
+	var g_glb: Node3D = HumanoidPoser._spawn_cosmetic_glb(
+		"res://assets/models/props/grenade.glb", 0.30,
+		b_spec["col"] as Color, b_spec["glow"] as Color, b_id == "bomb_frag"
+	)
+	if g_glb != null:
+		g_node.add_child(g_glb)
+	else:
+		var body := MeshInstance3D.new()
+		var sm := SphereMesh.new(); sm.radius = 0.14; sm.height = 0.28
+		body.mesh = sm
+		var gmat := StandardMaterial3D.new(); gmat.albedo_color = b_spec["col"] as Color; body.material_override = gmat
+		g_node.add_child(body)
+	var beacon := MeshInstance3D.new()
+	var bm := SphereMesh.new(); bm.radius = 0.045; bm.height = 0.09
+	beacon.mesh = bm
+	beacon.position = Vector3(0.0, 0.16, 0.0)
 	var fmat := StandardMaterial3D.new()
 	fmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	fmat.albedo_color = b_spec["glow"] as Color
-	fuse.material_override = fmat
-	g_node.add_child(fuse)
+	beacon.material_override = fmat
+	g_node.add_child(beacon)
 
 	add_child(g_node)
 	g_node.global_position = start_pos
