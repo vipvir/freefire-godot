@@ -169,9 +169,9 @@ static func play_ambience(host: Node, kind: String) -> AudioStreamPlayer:
 static func _get_or_make_ambience(kind: String) -> AudioStreamWAV:
 	if _amb_cache.has(kind):
 		return _amb_cache[kind] as AudioStreamWAV
-	var rate := 16000
-	var count: int = int(float(rate) * 8.0)
-	var fade: int = int(float(rate) * 0.8)
+	var rate := 12000
+	var count: int = int(float(rate) * 6.0)
+	var fade: int = int(float(rate) * 0.6)
 	var total: int = count + fade
 	var buf := PackedFloat32Array()
 	buf.resize(total)
@@ -196,7 +196,7 @@ static func _get_or_make_ambience(kind: String) -> AudioStreamWAV:
 		else:
 			s = lp_a * 0.72 * gust + lp_b * 0.16 + sin(TAU * 110.0 * t) * 0.010 + sin(TAU * 164.8 * t) * 0.007
 		buf[i] = s
-	# Crossfade the tail into the head so the 8-second loop is seamless.
+	# Crossfade the tail into the head so the 6-second loop is seamless.
 	for i in fade:
 		var a: float = float(i) / float(fade)
 		buf[i] = buf[i] * a + buf[count + i] * (1.0 - a)

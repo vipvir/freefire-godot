@@ -931,6 +931,10 @@ func _check_loot_pickup(actor: FighterActor) -> void:
 
 	if actor.is_player and not bool(GameState.settings.get("auto_pickup", true)):
 		return
+	# Bots only need to test loot a few times per second; 49 actors x every loot item
+	# every physics frame is the single biggest avoidable CPU cost on phones.
+	if not actor.is_player and ((actor.actor_id + _frame_idx) % 6) != 0:
+		return
 	for item in _map.loot_items:
 		if not bool(item.get("active", false)):
 			continue
