@@ -132,6 +132,7 @@ class FFVectorIcon extends Control:
 			draw_line(Vector2(bx - 1.0, 15.0), Vector2(bx + 5.0, 8.0), Color.BLACK, 2.2)
 
 
+var _profile_panel: Panel
 var _profile_name_lbl: Label
 var _avatar_lbl: Label
 var _mode_title_lbl: Label
@@ -288,8 +289,20 @@ func _build_ui() -> void:
 	root.add_child(_toast_lbl)
 
 
+func _make_slanted_style(bg: Color, border: Color, bw: int = 2, tl_br: int = 12) -> StyleBoxFlat:
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = bg
+	sb.border_color = border
+	sb.set_border_width_all(bw)
+	sb.corner_radius_top_left = tl_br
+	sb.corner_radius_bottom_right = tl_br
+	sb.corner_radius_top_right = 3
+	sb.corner_radius_bottom_left = 3
+	return sb
+
+
 func _build_top_bar(root: Control) -> void:
-	# Top-Left: Free Fire OB46 Slanted Profile Badge + Back Button
+	# Top-Left: Back Button + Free Fire OB46 Slanted Profile Badge
 	_back_btn = Button.new()
 	_back_btn.set_anchors_preset(Control.PRESET_TOP_LEFT)
 	_back_btn.offset_left = 14; _back_btn.offset_top = 12
@@ -297,25 +310,25 @@ func _build_top_bar(root: Control) -> void:
 	_back_btn.text = "<  LOBBY"
 	_back_btn.add_theme_font_size_override("font_size", 13)
 	_back_btn.add_theme_color_override("font_color", Color.BLACK)
-	_back_btn.add_theme_stylebox_override("normal", _make_style(COL_GOLD, COL_GOLD_BRIGHT, 2, 6))
-	_back_btn.add_theme_stylebox_override("hover", _make_style(COL_GOLD_BRIGHT, Color.WHITE, 2, 6))
+	_back_btn.add_theme_stylebox_override("normal", _make_slanted_style(COL_GOLD, COL_GOLD_BRIGHT, 2, 10))
+	_back_btn.add_theme_stylebox_override("hover", _make_slanted_style(COL_GOLD_BRIGHT, Color.WHITE, 2, 10))
 	_back_btn.visible = false
 	_back_btn.pressed.connect(func() -> void: _switch_screen("lobby"))
 	root.add_child(_back_btn)
 	_register_block(_back_btn)
 
-	var prof := Panel.new()
-	prof.set_anchors_preset(Control.PRESET_TOP_LEFT)
-	prof.offset_left = 120; prof.offset_top = 10
-	prof.offset_right = 408; prof.offset_bottom = 56
-	prof.add_theme_stylebox_override("panel", _make_style(COL_DARK_BG, COL_GOLD, 2, 6))
-	root.add_child(prof)
-	_register_block(prof)
+	_profile_panel = Panel.new()
+	_profile_panel.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	_profile_panel.offset_left = 14; _profile_panel.offset_top = 10
+	_profile_panel.offset_right = 278; _profile_panel.offset_bottom = 56
+	_profile_panel.add_theme_stylebox_override("panel", _make_slanted_style(Color(0.05, 0.08, 0.14, 0.86), COL_GOLD, 2, 12))
+	root.add_child(_profile_panel)
+	_register_block(_profile_panel)
 
 	var av := Panel.new()
-	av.position = Vector2(5, 5); av.size = Vector2(36, 36)
-	av.add_theme_stylebox_override("panel", _make_style(COL_ORANGE, COL_GOLD_BRIGHT, 2, 5))
-	prof.add_child(av)
+	av.position = Vector2(6, 5); av.size = Vector2(36, 36)
+	av.add_theme_stylebox_override("panel", _make_slanted_style(COL_ORANGE, COL_GOLD_BRIGHT, 2, 8))
+	_profile_panel.add_child(av)
 	_avatar_lbl = Label.new()
 	_avatar_lbl.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_avatar_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -325,17 +338,17 @@ func _build_top_bar(root: Control) -> void:
 	av.add_child(_avatar_lbl)
 
 	_profile_name_lbl = Label.new()
-	_profile_name_lbl.position = Vector2(50, 4); _profile_name_lbl.size = Vector2(150, 20)
+	_profile_name_lbl.position = Vector2(52, 4); _profile_name_lbl.size = Vector2(180, 20)
 	_profile_name_lbl.add_theme_font_size_override("font_size", 14)
 	_profile_name_lbl.add_theme_color_override("font_color", Color.WHITE)
-	prof.add_child(_profile_name_lbl)
+	_profile_panel.add_child(_profile_name_lbl)
 
 	var rank_lbl := Label.new()
 	rank_lbl.text = "LV.68 · HEROIC ★"
-	rank_lbl.position = Vector2(50, 23); rank_lbl.size = Vector2(220, 18)
+	rank_lbl.position = Vector2(52, 23); rank_lbl.size = Vector2(200, 18)
 	rank_lbl.add_theme_font_size_override("font_size", 11)
 	rank_lbl.add_theme_color_override("font_color", COL_GOLD)
-	prof.add_child(rank_lbl)
+	_profile_panel.add_child(rank_lbl)
 
 	# Currencies Strip (Gold Coins + Diamonds + Settings Gear)
 	var cur_bar := HBoxContainer.new()
@@ -348,8 +361,8 @@ func _build_top_bar(root: Control) -> void:
 	_register_block(cur_bar)
 
 	var coin_p := Panel.new()
-	coin_p.custom_minimum_size = Vector2(105, 36)
-	coin_p.add_theme_stylebox_override("panel", _make_style(COL_DARK_BG, Color(0.85, 0.68, 0.16), 1, 6))
+	coin_p.custom_minimum_size = Vector2(104, 36)
+	coin_p.add_theme_stylebox_override("panel", _make_slanted_style(Color(0.05, 0.08, 0.14, 0.84), Color(0.95, 0.74, 0.16), 1, 8))
 	var cl := Label.new()
 	cl.text = "◉ 98,540"
 	cl.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -361,8 +374,8 @@ func _build_top_bar(root: Control) -> void:
 	cur_bar.add_child(coin_p)
 
 	var gem_p := Panel.new()
-	gem_p.custom_minimum_size = Vector2(105, 36)
-	gem_p.add_theme_stylebox_override("panel", _make_style(COL_DARK_BG, COL_CYAN, 1, 6))
+	gem_p.custom_minimum_size = Vector2(104, 36)
+	gem_p.add_theme_stylebox_override("panel", _make_slanted_style(Color(0.05, 0.08, 0.14, 0.84), COL_CYAN, 1, 8))
 	var gl := Label.new()
 	gl.text = "◆ 2,450"
 	gl.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -374,11 +387,11 @@ func _build_top_bar(root: Control) -> void:
 	cur_bar.add_child(gem_p)
 
 	var gear_btn := Button.new()
-	gear_btn.text = "⚙ SETTINGS"
-	gear_btn.custom_minimum_size = Vector2(108, 36)
-	gear_btn.add_theme_font_size_override("font_size", 12)
+	gear_btn.text = "⚙"
+	gear_btn.custom_minimum_size = Vector2(44, 36)
+	gear_btn.add_theme_font_size_override("font_size", 16)
 	gear_btn.add_theme_color_override("font_color", Color.WHITE)
-	gear_btn.add_theme_stylebox_override("normal", _make_style(COL_CARD_BG, Color(0.45, 0.54, 0.68), 1, 6))
+	gear_btn.add_theme_stylebox_override("normal", _make_slanted_style(COL_CARD_BG, Color(0.55, 0.65, 0.78), 1, 8))
 	gear_btn.pressed.connect(func() -> void:
 		if _settings_overlay != null:
 			_settings_overlay.open()
@@ -392,110 +405,55 @@ func _build_main_lobby_screen(root: Control) -> void:
 	_lobby_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(_lobby_root)
 
-	# LEFT SIDE: Squad Cards + Keraniganj Event Card + Camera Zoom
-	var left_col := VBoxContainer.new()
-	left_col.set_anchors_preset(Control.PRESET_TOP_LEFT)
-	left_col.offset_left = 14; left_col.offset_top = 74
-	left_col.offset_right = 236; left_col.offset_bottom = 390
-	left_col.add_theme_constant_override("separation", 10)
-	_lobby_root.add_child(left_col)
-	_register_block(left_col)
+	# LEFT NAVIGATION RAIL (Authentic Free Fire Left Menu Dock with Colored Vector Icons!)
+	var nav_rail := VBoxContainer.new()
+	nav_rail.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	nav_rail.offset_left = 14; nav_rail.offset_top = 74
+	nav_rail.offset_right = 198; nav_rail.offset_bottom = 350
+	nav_rail.add_theme_constant_override("separation", 8)
+	_lobby_root.add_child(nav_rail)
+	_register_block(nav_rail)
 
-	var squad_p := Panel.new()
-	squad_p.custom_minimum_size = Vector2(220, 86)
-	squad_p.add_theme_stylebox_override("panel", _make_style(COL_DARK_BG, Color(0.28, 0.36, 0.52), 1, 8))
-	var sq_v := VBoxContainer.new()
-	sq_v.set_anchors_preset(Control.PRESET_FULL_RECT)
-	sq_v.offset_left = 10; sq_v.offset_top = 8; sq_v.offset_right = -10; sq_v.offset_bottom = -8
-	var sq_t := Label.new(); sq_t.text = "SQUAD · KERANIGANJ 4v48"
-	sq_t.add_theme_font_size_override("font_size", 11); sq_t.add_theme_color_override("font_color", COL_GOLD)
-	var sq_b := Label.new(); sq_b.text = "★ YOU (HOST) · READY\n+ AI TEAMMATE / SOLO FILL"
-	sq_b.add_theme_font_size_override("font_size", 12); sq_b.add_theme_color_override("font_color", Color(0.88, 0.92, 0.98))
-	sq_v.add_child(sq_t); sq_v.add_child(sq_b)
-	squad_p.add_child(sq_v)
-	left_col.add_child(squad_p)
-
-	var ev_p := Panel.new()
-	ev_p.custom_minimum_size = Vector2(220, 80)
-	ev_p.add_theme_stylebox_override("panel", _make_style(Color(0.14, 0.08, 0.04, 0.92), COL_ORANGE, 2, 8))
-	var ev_v := VBoxContainer.new()
-	ev_v.set_anchors_preset(Control.PRESET_FULL_RECT)
-	ev_v.offset_left = 10; ev_v.offset_top = 8; ev_v.offset_right = -10; ev_v.offset_bottom = -8
-	var ev_t := Label.new(); ev_t.text = "BOOYAH PASS · OB46 EDITION"
-	ev_t.add_theme_font_size_override("font_size", 11); ev_t.add_theme_color_override("font_color", COL_GOLD_BRIGHT)
-	var ev_b := Label.new(); ev_b.text = "Arakul · Teghoria · Ainta\nVehicles & Evo Skins Unlocked"
-	ev_b.add_theme_font_size_override("font_size", 11); ev_b.add_theme_color_override("font_color", Color(0.92, 0.94, 0.98))
-	ev_v.add_child(ev_t); ev_v.add_child(ev_b)
-	ev_p.add_child(ev_v)
-	left_col.add_child(ev_p)
-
-	var loadout_p := Panel.new()
-	loadout_p.custom_minimum_size = Vector2(220, 52)
-	loadout_p.add_theme_stylebox_override("panel", _make_style(COL_DARK_BG, Color(0.24, 0.42, 0.56), 1, 8))
-	_loadout_summary_lbl = Label.new()
-	_loadout_summary_lbl.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_loadout_summary_lbl.offset_left = 10; _loadout_summary_lbl.offset_right = -10
-	_loadout_summary_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	_loadout_summary_lbl.add_theme_font_size_override("font_size", 11)
-	_loadout_summary_lbl.add_theme_color_override("font_color", COL_CYAN)
-	loadout_p.add_child(_loadout_summary_lbl)
-	left_col.add_child(loadout_p)
-
-	var zoom_b := Button.new()
-	zoom_b.text = "🔍 ZOOM / HERO VIEW"
-	zoom_b.custom_minimum_size = Vector2(220, 38)
-	zoom_b.add_theme_font_size_override("font_size", 12)
-	zoom_b.add_theme_stylebox_override("normal", _make_style(COL_CARD_BG, COL_CYAN, 1, 6))
-	zoom_b.pressed.connect(func() -> void: zoom_toggled.emit())
-	left_col.add_child(zoom_b)
-
-	# Bottom-Left drag cue
-	var cue := Label.new()
-	cue.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
-	cue.offset_left = 16; cue.offset_top = -38; cue.offset_right = 280; cue.offset_bottom = -12
-	cue.text = "⟲ SWIPE CENTER TO ROTATE HERO"
-	cue.add_theme_font_size_override("font_size", 11)
-	cue.add_theme_color_override("font_color", Color(0.75, 0.82, 0.92, 0.85))
-	_lobby_root.add_child(cue)
-
-	# RIGHT VERTICAL FREE FIRE DOCK (Character / Vault / Weapon / Outfit Style)
-	var nav_dock := VBoxContainer.new()
-	nav_dock.set_anchors_preset(Control.PRESET_TOP_RIGHT)
-	nav_dock.offset_left = -222; nav_dock.offset_top = 74
-	nav_dock.offset_right = -14; nav_dock.offset_bottom = 355
-	nav_dock.add_theme_constant_override("separation", 9)
-	_lobby_root.add_child(nav_dock)
-	_register_block(nav_dock)
-
-	var dock_items := [
-		{"id": "vault", "title": "VAULT", "sub": "Bundles · Helmets · Packs", "col": COL_GOLD},
-		{"id": "weapon", "title": "WEAPON ARMORY", "sub": "Guns · Evo Skins · Stats", "col": COL_ORANGE},
-		{"id": "character", "title": "CHARACTER", "sub": "5 Heroes & Skills", "col": COL_CYAN},
-		{"id": "style", "title": "STYLE · STORE", "sub": "Outfit Colors & Trim", "col": Color(0.78, 0.42, 1.0)},
+	var nav_items := [
+		{"id": "style",     "title": "STORE / STYLE", "icon": "style",    "col": Color(0.86, 0.50, 1.0)},
+		{"id": "vault",     "title": "VAULT",         "icon": "backpack", "col": COL_GOLD_BRIGHT},
+		{"id": "weapon",    "title": "WEAPON",        "icon": "gun_AR",   "col": COL_ORANGE},
+		{"id": "character", "title": "CHARACTER",     "icon": "skill_hex","col": COL_CYAN},
 	]
-	for item in dock_items:
+	for item in nav_items:
 		var btn := Button.new()
-		btn.custom_minimum_size = Vector2(204, 58)
+		btn.custom_minimum_size = Vector2(182, 50)
 		btn.text = ""
 		var accent: Color = item["col"] as Color
-		btn.add_theme_stylebox_override("normal", _make_style(COL_DARK_BG, accent, 2, 8))
-		btn.add_theme_stylebox_override("hover", _make_style(Color(0.14, 0.18, 0.28, 0.96), Color.WHITE, 2, 8))
+		btn.add_theme_stylebox_override("normal", _make_slanted_style(Color(0.05, 0.08, 0.14, 0.76), Color(accent.r, accent.g, accent.b, 0.78), 1, 10))
+		btn.add_theme_stylebox_override("hover", _make_slanted_style(Color(0.12, 0.16, 0.25, 0.94), Color.WHITE, 2, 10))
 		var h := HBoxContainer.new()
 		h.set_anchors_preset(Control.PRESET_FULL_RECT)
-		h.offset_left = 10; h.offset_right = -10; h.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		var stripe := ColorRect.new()
-		stripe.custom_minimum_size = Vector2(6, 40); stripe.color = accent; stripe.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		var vb := VBoxContainer.new()
-		vb.alignment = BoxContainer.ALIGNMENT_CENTER; vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		var l1 := Label.new(); l1.text = str(item["title"])
-		l1.add_theme_font_size_override("font_size", 14); l1.add_theme_color_override("font_color", accent)
-		l1.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		var l2 := Label.new(); l2.text = str(item["sub"])
-		l2.add_theme_font_size_override("font_size", 11); l2.add_theme_color_override("font_color", Color(0.84, 0.88, 0.94))
-		l2.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		vb.add_child(l1); vb.add_child(l2)
-		h.add_child(stripe); h.add_child(vb)
+		h.offset_left = 7; h.offset_top = 5; h.offset_right = -8; h.offset_bottom = -5
+		h.add_theme_constant_override("separation", 9)
+		h.mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+		var badge := Panel.new()
+		badge.custom_minimum_size = Vector2(36, 36)
+		badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		badge.add_theme_stylebox_override("panel", _make_slanted_style(Color(accent.r * 0.25, accent.g * 0.25, accent.b * 0.25, 0.95), accent, 1, 6))
+		var ic := FFVectorIcon.new()
+		ic.set_anchors_preset(Control.PRESET_FULL_RECT)
+		ic.icon_kind = str(item["icon"])
+		ic.icon_color = accent
+		ic.accent_color = Color.WHITE
+		ic.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		badge.add_child(ic)
+
+		var lbl := Label.new()
+		lbl.text = str(item["title"])
+		lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		lbl.add_theme_font_size_override("font_size", 13)
+		lbl.add_theme_color_override("font_color", Color.WHITE)
+		lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+		h.add_child(badge); h.add_child(lbl)
 		btn.add_child(h)
 		var did: String = str(item["id"])
 		btn.pressed.connect(func() -> void:
@@ -505,22 +463,69 @@ func _build_main_lobby_screen(root: Control) -> void:
 			else:
 				_switch_screen(did)
 		)
-		nav_dock.add_child(btn)
+		nav_rail.add_child(btn)
 
-	# BOTTOM-RIGHT: Mode Selector Card + Giant Free Fire Gold START Button
+	# TOP-RIGHT COMPACT SQUAD + ZOOM STRIP (Clean Free Fire Squad Box!)
+	var sq_col := VBoxContainer.new()
+	sq_col.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	sq_col.offset_left = -200; sq_col.offset_top = 64
+	sq_col.offset_right = -14; sq_col.offset_bottom = 225
+	sq_col.add_theme_constant_override("separation", 7)
+	_lobby_root.add_child(sq_col)
+	_register_block(sq_col)
+
+	var squad_p := Panel.new()
+	squad_p.custom_minimum_size = Vector2(184, 72)
+	squad_p.add_theme_stylebox_override("panel", _make_slanted_style(Color(0.05, 0.08, 0.14, 0.78), Color(0.32, 0.50, 0.72), 1, 10))
+	var sq_v := VBoxContainer.new()
+	sq_v.set_anchors_preset(Control.PRESET_FULL_RECT); sq_v.offset_left = 10; sq_v.offset_top = 7; sq_v.offset_right = -10; sq_v.offset_bottom = -7
+	var sq_t := Label.new(); sq_t.text = "SQUAD  1 / 4"
+	sq_t.add_theme_font_size_override("font_size", 11); sq_t.add_theme_color_override("font_color", COL_GOLD_BRIGHT)
+	var sq_b := Label.new(); sq_b.text = "★ HOST READY\n+ AUTO-FILL BOTS"
+	sq_b.add_theme_font_size_override("font_size", 11); sq_b.add_theme_color_override("font_color", Color(0.90, 0.94, 0.99))
+	sq_v.add_child(sq_t); sq_v.add_child(sq_b)
+	squad_p.add_child(sq_v)
+	sq_col.add_child(squad_p)
+
+	var zoom_b := Button.new()
+	zoom_b.text = "🔍 ZOOM HERO"
+	zoom_b.custom_minimum_size = Vector2(184, 34)
+	zoom_b.add_theme_font_size_override("font_size", 12)
+	zoom_b.add_theme_stylebox_override("normal", _make_slanted_style(Color(0.05, 0.08, 0.14, 0.78), COL_CYAN, 1, 8))
+	zoom_b.pressed.connect(func() -> void: zoom_toggled.emit())
+	sq_col.add_child(zoom_b)
+
+	# BOTTOM-LEFT: Featured Loadout Ribbon + Swipe Cue
+	var bl_p := Panel.new()
+	bl_p.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+	bl_p.offset_left = 14; bl_p.offset_top = -64
+	bl_p.offset_right = 330; bl_p.offset_bottom = -14
+	bl_p.add_theme_stylebox_override("panel", _make_slanted_style(Color(0.05, 0.08, 0.14, 0.80), COL_CYAN, 1, 10))
+	_lobby_root.add_child(bl_p)
+	_register_block(bl_p)
+
+	_loadout_summary_lbl = Label.new()
+	_loadout_summary_lbl.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_loadout_summary_lbl.offset_left = 12; _loadout_summary_lbl.offset_right = -12
+	_loadout_summary_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_loadout_summary_lbl.add_theme_font_size_override("font_size", 12)
+	_loadout_summary_lbl.add_theme_color_override("font_color", Color.WHITE)
+	bl_p.add_child(_loadout_summary_lbl)
+
+	# BOTTOM-RIGHT: Mode Selector + Iconic Radiant Gold START Button
 	var br_box := VBoxContainer.new()
 	br_box.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
-	br_box.offset_left = -286; br_box.offset_top = -152
+	br_box.offset_left = -268; br_box.offset_top = -142
 	br_box.offset_right = -14; br_box.offset_bottom = -14
 	br_box.add_theme_constant_override("separation", 8)
 	_lobby_root.add_child(br_box)
 	_register_block(br_box)
 
 	var mode_btn := Button.new()
-	mode_btn.custom_minimum_size = Vector2(270, 56)
+	mode_btn.custom_minimum_size = Vector2(252, 50)
 	mode_btn.text = ""
-	mode_btn.add_theme_stylebox_override("normal", _make_style(COL_DARK_BG, Color(0.38, 0.48, 0.64), 2, 8))
-	mode_btn.add_theme_stylebox_override("hover", _make_style(COL_CARD_BG, COL_GOLD, 2, 8))
+	mode_btn.add_theme_stylebox_override("normal", _make_slanted_style(Color(0.05, 0.08, 0.14, 0.86), Color(0.45, 0.58, 0.78), 2, 10))
+	mode_btn.add_theme_stylebox_override("hover", _make_slanted_style(COL_CARD_BG, COL_GOLD, 2, 10))
 	var mv := VBoxContainer.new()
 	mv.set_anchors_preset(Control.PRESET_FULL_RECT); mv.offset_left = 12; mv.offset_right = -12
 	mv.alignment = BoxContainer.ALIGNMENT_CENTER; mv.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -528,7 +533,7 @@ func _build_main_lobby_screen(root: Control) -> void:
 	_mode_title_lbl.add_theme_font_size_override("font_size", 13); _mode_title_lbl.add_theme_color_override("font_color", COL_GOLD_BRIGHT)
 	_mode_title_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_mode_sub_lbl = Label.new(); _mode_sub_lbl.text = "10-Min Full Map · Squads & Vehicles"
-	_mode_sub_lbl.add_theme_font_size_override("font_size", 11); _mode_sub_lbl.add_theme_color_override("font_color", Color(0.84, 0.88, 0.96))
+	_mode_sub_lbl.add_theme_font_size_override("font_size", 10); _mode_sub_lbl.add_theme_color_override("font_color", Color(0.84, 0.88, 0.96))
 	_mode_sub_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	mv.add_child(_mode_title_lbl); mv.add_child(_mode_sub_lbl)
 	mode_btn.add_child(mv)
@@ -536,12 +541,12 @@ func _build_main_lobby_screen(root: Control) -> void:
 	br_box.add_child(mode_btn)
 
 	var start_btn := Button.new()
-	start_btn.custom_minimum_size = Vector2(270, 72)
-	start_btn.text = "START MATCH"
-	start_btn.add_theme_font_size_override("font_size", 24)
-	start_btn.add_theme_color_override("font_color", Color(0.08, 0.05, 0.02))
-	start_btn.add_theme_stylebox_override("normal", _make_style(COL_GOLD, COL_GOLD_BRIGHT, 3, 8))
-	start_btn.add_theme_stylebox_override("hover", _make_style(COL_GOLD_BRIGHT, Color.WHITE, 3, 8))
+	start_btn.custom_minimum_size = Vector2(252, 68)
+	start_btn.text = "START"
+	start_btn.add_theme_font_size_override("font_size", 28)
+	start_btn.add_theme_color_override("font_color", Color(0.08, 0.04, 0.0))
+	start_btn.add_theme_stylebox_override("normal", _make_slanted_style(COL_GOLD, Color(1.0, 0.94, 0.58), 3, 14))
+	start_btn.add_theme_stylebox_override("hover", _make_slanted_style(COL_GOLD_BRIGHT, Color.WHITE, 3, 14))
 	start_btn.pressed.connect(func() -> void: start_pressed.emit())
 	br_box.add_child(start_btn)
 
@@ -1168,6 +1173,9 @@ func _switch_screen(scr: String) -> void:
 	_vault_root.visible = (scr == "vault")
 	_weapon_root.visible = (scr == "weapon")
 	_back_btn.visible = (scr != "lobby")
+	if _profile_panel != null:
+		_profile_panel.offset_left = 122 if scr != "lobby" else 14
+		_profile_panel.offset_right = 386 if scr != "lobby" else 278
 
 	if scr == "weapon":
 		gun_inspect_toggled.emit(_inspect_gun_view)

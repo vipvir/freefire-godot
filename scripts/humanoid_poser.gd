@@ -298,7 +298,15 @@ static func attach_cosmetic_gear(skel: Skeleton3D, bones: Dictionary, rig_node: 
 	if skel == null:
 		return
 
-	var inv_s: float = 1.0 / maxf(0.001, (rig_node.get_child(0) as Node3D).scale.x if rig_node.get_child_count() > 0 else 1.0)
+	# Walk full parent chain from Skeleton3D up to rig_node so 0.01x/100x skeletons scale to exact real-world meters!
+	var cum_s: float = 1.0
+	var cur_p: Node = skel
+	while cur_p != null and cur_p != rig_node:
+		if cur_p is Node3D:
+			cum_s *= absf((cur_p as Node3D).scale.x)
+		cur_p = cur_p.get_parent()
+	var inv_s: float = 1.0 / maxf(0.0001, cum_s)
+
 	if headgear_id != "" and headgear_id != "head_none":
 		var h_idx: int = int(bones.get("head", -1))
 		if h_idx >= 0:
@@ -312,14 +320,15 @@ static func attach_cosmetic_gear(skel: Skeleton3D, bones: Dictionary, rig_node: 
 				var holder := Node3D.new()
 				holder.scale = Vector3.ONE * inv_s
 				ba.add_child(holder)
-				var target_h: float = 0.28 if "helmet" in h_glb else 0.25
+				var is_cap: bool = "cap" in h_glb
+				var target_h: float = 0.225 if is_cap else 0.205
 				var mesh_n: Node3D = _spawn_cosmetic_glb(h_glb, target_h, sp["col"] as Color, sp["acc"] as Color, bool(sp.get("raw", true)))
 				if mesh_n != null:
 					var wrap := Node3D.new()
-					wrap.position = Vector3(0.0, 0.13, 0.01)
-					if "cap" in h_glb:
-						wrap.rotation = Vector3(0.0, 0.0, 0.0)
-						wrap.position = Vector3(0.0, 0.15, 0.02)
+					if is_cap:
+						wrap.position = Vector3(0.0, 0.105, 0.032)
+					else:
+						wrap.position = Vector3(0.0, 0.082, 0.010)
 					wrap.add_child(mesh_n)
 					holder.add_child(wrap)
 
@@ -336,14 +345,15 @@ static func attach_cosmetic_gear(skel: Skeleton3D, bones: Dictionary, rig_node: 
 				var holder2 := Node3D.new()
 				holder2.scale = Vector3.ONE * inv_s
 				ba2.add_child(holder2)
-				var pack_n: Node3D = _spawn_cosmetic_glb(b_glb, 0.44, bp["col"] as Color, bp["acc"] as Color, bool(bp.get("raw", true)))
+				var pack_n: Node3D = _spawn_cosmetic_glb(b_glb, 0.34, bp["col"] as Color, bp["acc"] as Color, bool(bp.get("raw", true)))
 				if pack_n != null:
 					var wrap2 := Node3D.new()
-					wrap2.position = Vector3(0.0, 0.04, -0.18)
+					wrap2.position = Vector3(0.0, 0.01, -0.135)
+					# Both backpack GLBs are already +Y upright; mil pack straps face -Z so flip Y by PI onto hero back
 					if "backpack_mil" in b_glb:
-						wrap2.rotation = Vector3(PI * 0.5, PI, 0.0)
-					elif "backpack_tac" in b_glb:
-						wrap2.rotation = Vector3(-PI * 0.5, 0.0, 0.0)
+						wrap2.rotation = Vector3(0.0, PI, 0.0)
+					else:
+						wrap2.rotation = Vector3.ZERO
 					wrap2.add_child(pack_n)
 					holder2.add_child(wrap2)
 
@@ -509,7 +519,49 @@ static func cache_bones(skel: Skeleton3D, model_root: Node3D = null) -> Dictiona
 		var g_rest: Basis = skel.get_bone_global_pose(bi).basis.orthonormalized()
 		refs[bi] = r_rest.transposed() * g_rest
 	result["_refs"] = refs
+
+	# Calibrate finger curl axes toward palm (down_s at bind T-pose) for all 5 rigs
+	var down_s: Vector3 = -up_s
+	var r_fingers: Array = []
+	var l_fingers: Array = []
+	for bi in skel.get_bone_count():
+		var bn: String = skel.get_bone_name(bi).to_lower()
+		var is_finger: bool = ("index" in bn or "middle" in bn or "ring" in bn or "pinky" in bn) and ("1" in bn or "2" in bn)
+		if not is_finger:
+			continue
+		var children: PackedInt32Array = skel.get_bone_children(bi)
+		if children.is_empty():
+			continue
+		var ci: int = int(children[0])
+		var f_dir: Vector3 = skel.get_bone_global_pose(ci).origin - skel.get_bone_global_pose(bi).origin
+		if f_dir.length_squared() < 1e-6:
+			continue
+		var curl_s: Vector3 = f_dir.normalized().cross(down_s)
+		if curl_s.length_squared() < 1e-5:
+			continue
+		var g_b: Basis = skel.get_bone_global_pose(bi).basis.orthonormalized()
+		var local_ax: Vector3 = (g_b.inverse() * curl_s.normalized()).normalized()
+		var entry := {"idx": bi, "axis": local_ax}
+		if "right" in bn or ".r" in bn:
+			r_fingers.append(entry)
+		elif "left" in bn or ".l" in bn:
+			l_fingers.append(entry)
+	result["_r_fingers"] = r_fingers
+	result["_l_fingers"] = l_fingers
 	return result
+
+
+static func _apply_finger_grip(skel: Skeleton3D, bones: Dictionary, r_curl: float, l_curl: float) -> void:
+	for entry in (bones.get("_r_fingers", []) as Array):
+		var idx: int = int(entry["idx"])
+		var ax: Vector3 = entry["axis"] as Vector3
+		var rest_q: Quaternion = skel.get_bone_rest(idx).basis.get_rotation_quaternion()
+		skel.set_bone_pose_rotation(idx, rest_q * Quaternion(ax, r_curl))
+	for entry in (bones.get("_l_fingers", []) as Array):
+		var idx: int = int(entry["idx"])
+		var ax: Vector3 = entry["axis"] as Vector3
+		var rest_q: Quaternion = skel.get_bone_rest(idx).basis.get_rotation_quaternion()
+		skel.set_bone_pose_rotation(idx, rest_q * Quaternion(ax, l_curl))
 
 
 static func aim_bone_world(skel: Skeleton3D, bone_idx: int, child_idx: int, desired_world_dir: Vector3, do_sync: bool = false, blend: float = 1.0, desired_pole_world: Vector3 = Vector3.ZERO, refs: Dictionary = {}) -> void:
@@ -711,25 +763,26 @@ static func pose_lobby_hero(
 			aim_bone_world(skel, r_arm, r_fore, (Vector3.DOWN * 0.82 + char_right * (0.18 + shift * 0.03) + fwd * 0.15).normalized(), false, 1.0, p_r_arm, refs)
 			aim_bone_world(skel, r_fore, r_hand, (fwd * 0.78 + char_left * 0.42 + Vector3.UP * (0.19 + sway * 1.5)).normalized(), true, 1.0, p_r_fore, refs)
 
-	# Snap GunSocket right to RightHand PALM center (+3.8cm forward from wrist) and aim +Z along gun_dir
+	# Snap GunSocket right into RightHand PALM center (+2.2cm forward, +0.6cm up from wrist) and aim +Z along gun_dir
 	var grip_world: Vector3 = rig_node.global_position + Vector3(0.0, 1.15, 0.0) + fwd * 0.25
 	if gun_socket != null and is_instance_valid(gun_socket):
 		skel.force_update_all_bone_transforms()
 		if r_hand >= 0:
-			grip_world = skel.to_global(skel.get_bone_global_pose(r_hand).origin) + gun_dir * 0.038 + Vector3(0.0, -0.015, 0.0)
+			grip_world = skel.to_global(skel.get_bone_global_pose(r_hand).origin) + gun_dir * 0.022 + Vector3(0.0, 0.006, 0.0)
 		gun_socket.global_position = grip_world
 		var up_v: Vector3 = Vector3.FORWARD if absf(gun_dir.dot(Vector3.UP)) > 0.98 else Vector3.UP
 		gun_socket.look_at(gun_socket.global_position - gun_dir, up_v)
 
-	# Solve Left Arm directly toward the gun's REAL foregrip world position so hand grips barrel/handguard!
+	# Solve Left Arm directly onto the gun's barrel/foregrip & wrap fingers tight!
 	if not is_pistol and not is_jharu and not is_knife and not is_fists and not is_katana and l_arm >= 0 and l_fore >= 0 and l_hand >= 0:
-		var foregrip_world: Vector3 = grip_world + gun_dir * fore_dist + Vector3(0.0, 0.01, 0.0)
+		var foregrip_world: Vector3 = grip_world + gun_dir * (fore_dist * 0.86) + Vector3(0.0, -0.022, 0.0)
 		var l_shoulder_w: Vector3 = skel.to_global(skel.get_bone_global_pose(l_arm).origin)
 		var elbow_target_w: Vector3 = l_shoulder_w.lerp(foregrip_world, 0.48) + Vector3(0.0, -0.22, 0.0) + char_left * 0.14
 		aim_bone_world(skel, l_arm, l_fore, (elbow_target_w - l_shoulder_w).normalized(), false, 1.0, p_l_arm, refs)
 		skel.force_update_all_bone_transforms()
 		var l_elbow_w: Vector3 = skel.to_global(skel.get_bone_global_pose(l_fore).origin)
 		aim_bone_world(skel, l_fore, l_hand, (foregrip_world - l_elbow_w).normalized(), false, 1.0, p_l_fore, refs)
+	_apply_finger_grip(skel, bones, 0.78 if not is_fists else 0.92, 0.68 if (not is_pistol and not is_jharu and not is_knife and not is_katana) else (0.92 if is_fists else 0.22))
 
 
 static func pose_combat_character(
@@ -1002,17 +1055,18 @@ static func pose_combat_character(
 	if gun_socket != null and is_instance_valid(gun_socket):
 		skel.force_update_all_bone_transforms()
 		if r_hand >= 0:
-			grip_world = skel.to_global(skel.get_bone_global_pose(r_hand).origin) + gun_dir * 0.038 + Vector3(0.0, -0.015, 0.0)
+			grip_world = skel.to_global(skel.get_bone_global_pose(r_hand).origin) + gun_dir * 0.022 + Vector3(0.0, 0.006, 0.0)
 		gun_socket.global_position = grip_world
 		var up_v: Vector3 = Vector3.FORWARD if absf(gun_dir.dot(Vector3.UP)) > 0.98 else Vector3.UP
 		gun_socket.look_at(gun_socket.global_position - gun_dir, up_v)
 
 	if not is_pistol and not is_jharu and not is_knife and not is_fists and not is_katana and l_arm >= 0 and l_fore >= 0 and l_hand >= 0:
 		var rel_drop: float = sin(clampf(reload_t / 1.45, 0.0, 1.0) * TAU) * 0.24 if reload_t > 0.0 else 0.0
-		var foregrip_world: Vector3 = grip_world + gun_dir * fore_dist + Vector3(0.0, rel_drop - (0.18 if reload_t > 0.0 else 0.0), 0.0)
+		var foregrip_world: Vector3 = grip_world + gun_dir * (fore_dist * 0.86) + Vector3(0.0, rel_drop - (0.18 if reload_t > 0.0 else 0.022), 0.0)
 		var l_shoulder_w: Vector3 = skel.to_global(skel.get_bone_global_pose(l_arm).origin)
 		var elbow_target_w: Vector3 = l_shoulder_w.lerp(foregrip_world, 0.48) + Vector3(0.0, -0.22, 0.0) + char_left * 0.14
 		aim_bone_world(skel, l_arm, l_fore, (elbow_target_w - l_shoulder_w).normalized(), false, 1.0, p_l_arm, refs)
 		skel.force_update_all_bone_transforms()
 		var l_elbow_w: Vector3 = skel.to_global(skel.get_bone_global_pose(l_fore).origin)
 		aim_bone_world(skel, l_fore, l_hand, (foregrip_world - l_elbow_w).normalized(), false, 1.0, p_l_fore, refs)
+	_apply_finger_grip(skel, bones, 0.78 if not is_fists else 0.92, 0.68 if (not is_pistol and not is_jharu and not is_knife and not is_katana) else (0.92 if is_fists else 0.22))
