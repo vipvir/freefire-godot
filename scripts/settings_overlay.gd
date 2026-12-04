@@ -231,6 +231,7 @@ func _build_sensitivity_page(page: VBoxContainer) -> void:
 
 func _build_controls_page(page: VBoxContainer) -> void:
 	page.add_child(_make_section_hdr("COMBAT CONTROLS & CUSTOM HUD"))
+	_add_choice_row(page, "Bot Difficulty", "bot_difficulty", ["ROOKIE", "REGULAR", "ELITE"], [0, 1, 2])
 	_add_toggle_row(page, "Auto Loot Pickup on Walk-Over", "auto_pickup")
 
 	var info := _make_label(

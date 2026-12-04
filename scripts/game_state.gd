@@ -30,10 +30,12 @@ static var settings := {
 	"parachute_sens": 1.0,
 	"auto_pickup": true,
 	"weather": "auto", # auto / noon / sunset / storm / night
+	"bot_difficulty": 1, # 0=Rookie, 1=Regular, 2=Elite
 }
 
 static var hud_layout: Dictionary = {}
 static var _sfx_cache: Dictionary = {}
+static var _amb_cache: Dictionary = {}
 
 
 static func default_hud_layout() -> Dictionary:
@@ -141,10 +143,78 @@ static func play_sfx(host: Node, kind: String) -> void:
 		return
 	var p := AudioStreamPlayer.new()
 	p.stream = stream
-	p.volume_db = linear_to_db(vol_lin * 0.45)
+	var base_gain: float = 0.22 if kind in ["step", "swim", "land"] else 0.45
+	p.volume_db = linear_to_db(vol_lin * base_gain)
 	p.finished.connect(func() -> void: p.queue_free())
 	host.add_child(p)
 	p.play()
+
+
+## Background soundscape: soft wind/pad by day, crickets at night, rain/wind in storms.
+static func play_ambience(host: Node, kind: String) -> AudioStreamPlayer:
+	if host == null or not host.is_inside_tree():
+		return null
+	var stream: AudioStreamWAV = _get_or_make_ambience(kind)
+	if stream == null:
+		return null
+	var p := AudioStreamPlayer.new()
+	p.name = "Ambience"
+	p.stream = stream
+	p.volume_db = -20.0
+	host.add_child(p)
+	p.play()
+	return p
+
+
+static func _get_or_make_ambience(kind: String) -> AudioStreamWAV:
+	if _amb_cache.has(kind):
+		return _amb_cache[kind] as AudioStreamWAV
+	var rate := 16000
+	var count: int = int(float(rate) * 8.0)
+	var fade: int = int(float(rate) * 0.8)
+	var total: int = count + fade
+	var buf := PackedFloat32Array()
+	buf.resize(total)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash(kind)
+	var lp_a: float = 0.0
+	var lp_b: float = 0.0
+	for i in total:
+		var t: float = float(i) / float(rate)
+		var n: float = rng.randf_range(-1.0, 1.0)
+		lp_a = lerpf(lp_a, n, 0.035)
+		lp_b = lerpf(lp_b, n, 0.160)
+		var gust: float = 0.55 + 0.45 * sin(TAU * 0.125 * t + sin(TAU * 0.05 * t))
+		var s: float = 0.0
+		if kind == "storm":
+			s = lp_a * 1.45 * gust + lp_b * 0.55 + n * 0.09
+		elif kind == "night":
+			s = lp_a * 0.80 * gust + sin(TAU * 110.0 * t) * 0.012 + sin(TAU * 164.8 * t) * 0.008
+			var chirp: float = fmod(t, 1.7)
+			if chirp < 0.09:
+				s += sin(TAU * 4200.0 * t) * (1.0 - chirp / 0.09) * 0.045
+		else:
+			s = lp_a * 0.72 * gust + lp_b * 0.16 + sin(TAU * 110.0 * t) * 0.010 + sin(TAU * 164.8 * t) * 0.007
+		buf[i] = s
+	# Crossfade the tail into the head so the 8-second loop is seamless.
+	for i in fade:
+		var a: float = float(i) / float(fade)
+		buf[i] = buf[i] * a + buf[count + i] * (1.0 - a)
+	var data := PackedByteArray()
+	data.resize(count * 2)
+	for i in count:
+		var s16: int = clampi(int(buf[i] * 24000.0), -32767, 32767)
+		data[i * 2] = s16 & 0xFF
+		data[i * 2 + 1] = (s16 >> 8) & 0xFF
+	var wav := AudioStreamWAV.new()
+	wav.format = AudioStreamWAV.FORMAT_16_BITS
+	wav.mix_rate = rate
+	wav.data = data
+	wav.loop_mode = AudioStreamWAV.LOOP_FORWARD
+	wav.loop_begin = 0
+	wav.loop_end = count
+	_amb_cache[kind] = wav
+	return wav
 
 
 static func _get_or_make_sfx(kind: String) -> AudioStreamWAV:
@@ -159,6 +229,9 @@ static func _get_or_make_sfx(kind: String) -> AudioStreamWAV:
 	elif kind == "smg": dur = 0.11
 	elif kind == "shield": dur = 0.28
 	elif kind == "hit_head": dur = 0.14
+	elif kind == "step": dur = 0.12
+	elif kind == "swim": dur = 0.26
+	elif kind == "land": dur = 0.22
 	var count: int = int(float(rate) * dur)
 	var data := PackedByteArray()
 	data.resize(count * 2)
@@ -198,6 +271,15 @@ static func _get_or_make_sfx(kind: String) -> AudioStreamWAV:
 			sample = sin(TAU * 120.0 * t * exp(-t * 10.0)) * env * 0.8
 		elif kind == "shield":
 			sample = (sin(TAU * (380.0 + t * 500.0) * t) * 0.5 + sin(TAU * 760.0 * t) * 0.25) * env
+		elif kind == "step":
+			var e_st: float = exp(-t * 38.0)
+			sample = (randf_range(-1.0, 1.0) * 0.50 + sin(TAU * 95.0 * t) * 0.42 + sin(TAU * 170.0 * t) * 0.18) * e_st
+		elif kind == "swim":
+			var e_sw: float = exp(-t * 14.0)
+			sample = (randf_range(-1.0, 1.0) * 0.55 + sin(TAU * 240.0 * t) * 0.30) * e_sw
+		elif kind == "land":
+			var e_ld: float = exp(-t * 16.0)
+			sample = (randf_range(-1.0, 1.0) * 0.35 + sin(TAU * 72.0 * t) * 0.62) * e_ld
 		else:
 			sample = sin(TAU * 720.0 * t) * env * 0.5
 		var s16: int = clampi(int(sample * 24000.0), -32767, 32767)

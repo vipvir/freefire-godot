@@ -18,6 +18,12 @@ const ZONE_SCHEDULE := [
 	[30.0, 30.0, 0.0,   18.0],
 ]
 
+# Rookie / Regular / Elite multipliers for bot reaction, turn speed, aim error and burst pauses.
+const BOT_REACT_SCALE := [1.60, 1.0, 0.68]
+const BOT_TURN_SCALE := [0.76, 1.0, 1.30]
+const BOT_MISS_SCALE := [1.55, 1.0, 0.58]
+const BOT_PAUSE_SCALE := [1.40, 1.0, 0.76]
+
 var _map: KeraniganjMap = null
 var _hud: MatchHUD = null
 var _camera: Camera3D = null
@@ -59,6 +65,9 @@ var _vehicles: Array[VehicleActor] = []
 var _marker_active: bool = false
 var _marker_pos := Vector2.ZERO
 var _marker_beacon: MeshInstance3D = null
+var _step_cd: float = 0.0
+var _was_airborne: bool = false
+var _bot_skill: int = 1
 
 var _tracers: Array[Dictionary] = []
 var _blood_drops: Array[Dictionary] = []
@@ -75,6 +84,7 @@ var _smoke_clouds: Array[Dictionary] = []
 
 func _ready() -> void:
 	GameState.apply_graphics_and_audio(get_viewport())
+	_bot_skill = clampi(int(GameState.settings.get("bot_difficulty", 1)), 0, 2)
 
 	_tracer_mat = StandardMaterial3D.new()
 	_tracer_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
@@ -116,6 +126,7 @@ func _ready() -> void:
 	_spawn_all_vehicles()
 	_build_marker_beacon()
 	_next_center = Vector2(randf_range(-55.0, 55.0), randf_range(-55.0, 55.0))
+	GameState.play_ambience(self, str(_map.weather_preset))
 	VisualFX.attach_vignette(self, 0.26, Color(0.02, 0.03, 0.05))
 
 
@@ -582,8 +593,12 @@ func _physics_process(delta: float) -> void:
 		var j_now: bool = _want_jump_player
 		_want_jump_player = false
 		_player.step_fighter(delta, _hud.move_vec, j_now, _hud.is_firing_held, space_state, _actors, _camera.global_position, _frame_idx)
-		if (_player.phase == FighterActor.Phase.GROUND or _player.phase == FighterActor.Phase.WARMUP) and _player.active_vehicle == null:
-			_check_loot_pickup(_player)
+		if _player.active_vehicle == null:
+			if _player.phase == FighterActor.Phase.GROUND or _player.phase == FighterActor.Phase.WARMUP:
+				_check_loot_pickup(_player)
+			_update_player_footsteps(delta)
+		else:
+			_step_cd = 0.0
 
 	# Step Vehicles (Player + AI Bot Driving + Wrecks)
 	for vi in range(_vehicles.size() - 1, -1, -1):
@@ -638,6 +653,30 @@ func _physics_process(delta: float) -> void:
 	_update_hud_banner()
 
 
+func _update_player_footsteps(delta: float) -> void:
+	if _player == null:
+		return
+	var grounded: bool = _player.is_on_floor()
+	if _was_airborne and grounded and not _player.is_swimming:
+		GameState.play_sfx(self, "land")
+	_was_airborne = not grounded
+	var spd: float = Vector2(_player.velocity.x, _player.velocity.z).length()
+	if _player.is_swimming:
+		if spd > 1.0:
+			_step_cd -= delta
+			if _step_cd <= 0.0:
+				_step_cd = 0.55
+				GameState.play_sfx(self, "swim")
+		return
+	if not grounded or spd < 1.4:
+		_step_cd = 0.0
+		return
+	_step_cd -= delta
+	if _step_cd <= 0.0:
+		_step_cd = clampf(0.58 - spd * 0.035, 0.28, 0.52)
+		GameState.play_sfx(self, "step")
+
+
 func _begin_plane_flight() -> void:
 	_stage = MatchStage.MATCH
 	_plane_node = _map.spawn_cargo_plane()
@@ -686,6 +725,11 @@ func _compute_bot_ai(bot: FighterActor, delta: float, refresh_target: bool, spac
 	bot.bot_think_t -= delta
 	bot.bot_jump_t -= delta
 	bot.bot_roam_t -= delta
+	var skill: int = clampi(_bot_skill, 0, 2)
+	var react_scale: float = float(BOT_REACT_SCALE[skill])
+	var turn_scale: float = float(BOT_TURN_SCALE[skill])
+	var miss_scale: float = float(BOT_MISS_SCALE[skill])
+	var pause_scale: float = float(BOT_PAUSE_SCALE[skill])
 	var want_jump: bool = false
 	if bot.bot_jump_t <= 0.0:
 		bot.bot_jump_t = randf_range(2.8, 6.2)
@@ -737,7 +781,7 @@ func _compute_bot_ai(bot: FighterActor, delta: float, refresh_target: bool, spac
 	# Ground Match Combat AI (Humanized Reaction + LOS + Token Cap + Turn Lag)
 	if refresh_target:
 		var best_enemy: FighterActor = null
-		var best_d: float = 46.0
+		var best_d: float = 40.0 + float(_bot_skill) * 6.0
 		for a in _actors:
 			if a == bot or a.phase != FighterActor.Phase.GROUND or a.spawn_protect_t > 0.0:
 				continue
@@ -755,9 +799,9 @@ func _compute_bot_ai(bot: FighterActor, delta: float, refresh_target: bool, spac
 				if best_enemy == _player:
 					pl_attackers[0] = int(pl_attackers[0]) + 1
 				# Humanized reaction delay before locking/firing + aim jitter bias
-				bot.bot_react_t = randf_range(0.65, 1.20)
+				bot.bot_react_t = randf_range(0.65, 1.20) * react_scale
 				bot.bot_burst_shots = 0
-				bot.bot_miss_bias = Vector2(randf_range(-0.15, 0.15), randf_range(-0.08, 0.12))
+				bot.bot_miss_bias = Vector2(randf_range(-0.15, 0.15), randf_range(-0.08, 0.12)) * miss_scale
 
 	if bot.bot_target != null:
 		var target := bot.bot_target
@@ -765,7 +809,7 @@ func _compute_bot_ai(bot: FighterActor, delta: float, refresh_target: bool, spac
 		var dist_e: float = to_e.length()
 		var desired_yaw: float = atan2(to_e.x, to_e.z)
 		# Rate-limited turn speed so moving sideways dodges shots naturally!
-		bot.yaw = lerp_angle(bot.yaw, desired_yaw, minf(1.0, delta * 3.1))
+		bot.yaw = lerp_angle(bot.yaw, desired_yaw, minf(1.0, delta * 3.1 * turn_scale))
 		var desired_pitch: float = clampf((target.global_position.y - bot.global_position.y) / maxf(4.0, dist_e), -0.35, 0.35)
 		bot.aim_pitch = lerpf(bot.aim_pitch, desired_pitch, minf(1.0, delta * 3.5))
 
@@ -783,8 +827,8 @@ func _compute_bot_ai(bot: FighterActor, delta: float, refresh_target: bool, spac
 			bot.bot_burst_shots += 1
 			if bot.bot_burst_shots >= (2 if bot_is_melee else 3):
 				bot.bot_burst_shots = 0
-				bot.bot_pause_t = randf_range(1.20, 2.05)
-				bot.bot_miss_bias = Vector2(randf_range(-0.16, 0.16), randf_range(-0.08, 0.14))
+				bot.bot_pause_t = randf_range(1.20, 2.05) * pause_scale
+				bot.bot_miss_bias = Vector2(randf_range(-0.16, 0.16), randf_range(-0.08, 0.14)) * miss_scale
 
 		var move_fwd: float = 0.85 if dist_e > 12.0 else (-0.30 if dist_e < 5.5 and not bot_is_melee else 0.72)
 		return {"move": Vector2(bot.bot_strafe_dir * 0.60, move_fwd), "jump": want_jump, "fire": want_fire}
